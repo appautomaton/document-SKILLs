@@ -9,6 +9,7 @@ Identical copies live in docx/ooxml/scripts, pptx/ooxml/scripts and
 xlsx/scripts so that each skill folder stays self-contained.
 """
 
+import contextlib
 import os
 import shutil
 import signal
@@ -81,14 +82,15 @@ def _env(profile):
     return env
 
 
-def run(args, timeout=120, settings=None):
-    """Run soffice with `args` in a fresh profile; return the CompletedProcess.
+def run(args, timeout=120, settings=None, *, private_profile=None):
+    """Run soffice with a fresh profile, or reuse the caller's temporary profile.
 
     Raises SofficeError on timeout. The whole process group is killed then, so
     no orphaned LibreOffice keeps the profile or the input file locked.
     """
     exe = find_soffice()
-    with tempfile.TemporaryDirectory(prefix="soffice-profile-") as profile:
+    with (contextlib.nullcontext(private_profile) if private_profile is not None
+          else tempfile.TemporaryDirectory(prefix="soffice-profile-")) as profile:
         if settings:
             _write_settings(profile, settings)
         cmd = [

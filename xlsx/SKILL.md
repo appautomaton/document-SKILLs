@@ -35,19 +35,24 @@ ws["D3"] = "=B3*(1+$B$1)"          # assumptions live in their own cells
 
 ## Checking the output
 
-openpyxl writes formulas without values, so a file is not finished until it has been recalculated. Run this after every save that touched formulas, and fix what it reports before delivering:
+Saving with openpyxl clears cached formula results even if you only changed a style. After saving a workbook that contains formulas, recalculate it and read the JSON report:
 
 ```bash
 uv run <skill>/scripts/recalc.py model.xlsx
 ```
 
-It recalculates in LibreOffice, writes the values back into the file, and prints JSON. The exit status is 0 when clean, 1 when there are problems, and 2 when it could not run.
+LibreOffice computes the results in a temporary directory. The script refreshes the formula caches in the original Excel package only when the checks pass. A failed calculation leaves the input untouched. Exit status 0 means clean, 1 means problems found and 2 means the check could not finish.
+
+Use `uv run <skill>/scripts/recalc.py model.xlsx --check-only` to audit an existing file without changing it. This also reports stale or missing caches. Independently verify key totals against the inputs. A valid formula can still sum the wrong range.
 
 | Field | Meaning and fix |
 |---|---|
 | `errors` | Error values by type, e.g. `{"#DIV/0!": {"count": 3, "locations": ["Model!C7", …]}}`, with at most 50 locations per type. Fix the formulas at those cells. |
 | `missing_prefix` | Newer functions written without the prefix the file format requires (see below). The file is left untouched, and each entry carries the corrected formula in `fix`. |
-| `circular_references` | Groups of cells that depend on each other. LibreOffice shows these as `#VALUE!`, so fix the cycle first. |
+| `stale` | Cached results differ from a fresh calculation. Check the inputs and run without `--check-only` to update the file. |
+| `updated` | True only when the script replaced the original with refreshed results. `refreshed` lists the affected cells. |
+| `data_tables` | Excel what-if tables need a full calculation. The script runs it in a private LibreOffice profile. Check representative scenarios against the inputs. |
+| `circular_references` | Check whether the model intentionally uses iteration before editing the formulas. Verify deliberate cycles in Excel. |
 | `uncalculated` | Formulas LibreOffice left without a value. Usually a function LibreOffice does not implement; the workbook may still work in Excel, but tell the user. |
 
 Links to other workbooks make it stop, because recalculating would overwrite the linked values. Pass `--force` only if the user accepts that.

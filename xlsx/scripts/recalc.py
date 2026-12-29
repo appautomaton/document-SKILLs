@@ -1,14 +1,15 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["openpyxl>=3.1"]
+# dependencies = ["openpyxl>=3.1", "lxml>=5"]
 # ///
 """Recalculate every formula in an .xlsx or .xlsm workbook and report problems.
 
 Usage:
-    uv run recalc.py <workbook> [--timeout SECONDS] [--force]
+    uv run recalc.py <workbook> [--check-only] [--timeout SECONDS] [--force]
 
-LibreOffice recalculates the workbook on load and the result is written back
-in place, so cached values are current wherever the file is opened next.
+LibreOffice calculates a disposable copy. Only cached results go back into
+the original package, and only on success. --check-only reports stale values
+without modifying the file.
 Prints a JSON report. Exit status: 0 clean, 1 problems found, 2 could not run.
 
 Checked before recalculating, because LibreOffice would mask or worsen them:
@@ -28,6 +29,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 import zipfile
 from bisect import bisect_left, bisect_right
 from pathlib import Path
@@ -40,10 +42,11 @@ from openpyxl.utils.cell import (
     get_column_letter,
     range_boundaries,
 )
-from openpyxl.worksheet.formula import ArrayFormula
+from openpyxl.worksheet.formula import ArrayFormula, DataTableFormula
 
 sys.path.insert(0, str(Path(__file__).parent))
 import soffice  # noqa: E402
+from formula_cache import apply_results, file_version, read_results  # noqa: E402
 
 MAX_LOCATIONS = 50
 RECALC_ON_LOAD = {"/org.openoffice.Office.Calc/Formula/Load": {"OOXMLRecalcMode": 0}}
@@ -91,17 +94,23 @@ def formula_text(value):
 
 
 def read_formulas(path):
-    """Return {(sheet, coordinate): formula} for every formula cell."""
+    """Read populated cells, including array and what-if result regions."""
     wb = load_workbook(path)
-    found = {}
+    found, ranges, tables = {}, [], []
     for ws in wb.worksheets:
-        for row in ws.iter_rows():
-            for cell in row:
-                if (text := formula_text(cell.value)) is not None:
-                    found[(ws.title, cell.coordinate)] = text
+        for cell in ws._cells.values():
+            if cell.data_type != "f":
+                continue
+            value = cell.value
+            if isinstance(value, (ArrayFormula, DataTableFormula)):
+                ranges.append((ws.title, value.ref))
+                if isinstance(value, DataTableFormula):
+                    tables.append(f"{ws.title}!{value.ref}")
+            if text := formula_text(value):
+                found[(ws.title, cell.coordinate)] = text
     names = {name: dn.attr_text for name, dn in wb.defined_names.items()}
     wb.close()
-    return found, names
+    return found, names, ranges, tables, wb.epoch
 
 
 def add_prefixes(formula):
@@ -219,27 +228,42 @@ def circular_references(formulas, names):
     return groups
 
 
-def scan_values(path, formulas):
-    """Return ({error: [locations]}, [uncalculated formula locations])."""
-    wb = load_workbook(path, data_only=True)
-    errors, uncalculated = {}, []
-    for ws in wb.worksheets:
-        for row in ws.iter_rows():
-            for cell in row:
-                where = f"{ws.title}!{cell.coordinate}"
-                if cell.data_type == "e":
-                    errors.setdefault(str(cell.value), []).append(where)
-                elif cell.value is None and cell.data_type == "n" and (ws.title, cell.coordinate) in formulas:
-                    uncalculated.append(where)
-    wb.close()
-    return errors, uncalculated
+def calculate_tables(path, directory, timeout):
+    """Calc needs calculateAll() for what-if tables. A normal export repeats the base case."""
+    started = time.monotonic()
+    profile = Path(directory) / "profile"
+    profile.mkdir()
+    result = soffice.run(["--terminate_after_init"], timeout, private_profile=profile)
+    library = profile / "user/basic/Standard"
+    if result.returncode or not library.is_dir():
+        raise soffice.SofficeError("LibreOffice could not create its temporary calculation profile.")
+    # Only this process's throwaway profile gets the application macro.
+    (library / "Module1.xba").write_text(
+        '<script:module xmlns:script="http://openoffice.org/2000/script" '
+        'script:name="Module1" script:language="StarBasic">\n'
+        'Sub RefreshTableCaches\n'
+        ' ThisComponent.calculateAll()\n'
+        ' ThisComponent.store()\n'
+        ' ThisComponent.close(True)\n'
+        'End Sub\n</script:module>', encoding="utf-8")
+    copy = Path(directory) / ("calculate" + path.suffix)
+    shutil.copyfile(path, copy)
+    before = file_version(copy)
+    remaining = timeout - (time.monotonic() - started)
+    if remaining <= 0:
+        raise soffice.SofficeError("Timed out preparing the temporary calculation profile.")
+    action = "vnd.sun.star.script:Standard.Module1.RefreshTableCaches?language=Basic&location=application"
+    result = soffice.run([action, copy], remaining, private_profile=profile)
+    if result.returncode or not copy.is_file() or file_version(copy) == before:
+        raise soffice.SofficeError("Could not refresh the what-if tables. Recalculate in Excel.")
+    return copy
 
 
 def summarize(locations):
     return {"count": len(locations), "locations": locations[:MAX_LOCATIONS]}
 
 
-def recalc(path, timeout, force):
+def recalc(path, timeout, force, check_only=False):
     if not path.is_file():
         return {"status": "failed", "error": f"{path} does not exist"}
     if path.suffix.lower() not in FILTERS:
@@ -248,8 +272,11 @@ def recalc(path, timeout, force):
             "error": f"recalc handles .xlsx and .xlsm only, not {path.suffix or 'this file'}",
         }
 
-    formulas, names = read_formulas(path)
-    report = {"file": str(path), "total_formulas": len(formulas)}
+    version = file_version(path)
+    formulas, names, ranges, tables, epoch = read_formulas(path)
+    report = {"file": str(path), "total_formulas": len(formulas) + len(tables), "updated": False}
+    if tables:
+        report["data_tables"] = summarize(tables)
 
     if issues := missing_prefixes(formulas):
         return report | {
@@ -273,14 +300,16 @@ def recalc(path, timeout, force):
 
     with tempfile.TemporaryDirectory() as tmp:
         try:
-            out = soffice.convert(
-                path, tmp, FILTERS[path.suffix.lower()], timeout=timeout, settings=RECALC_ON_LOAD
-            )
+            if tables:
+                out = calculate_tables(path, tmp, timeout)
+            else:
+                out = soffice.convert(
+                    path, tmp, FILTERS[path.suffix.lower()], timeout=timeout, settings=RECALC_ON_LOAD
+                )
+            results, errors, uncalculated = read_results(out, formulas, ranges, epoch)
         except soffice.SofficeError as e:
             return report | {"status": "failed", "recalculated": False, "error": str(e)}
-        shutil.copyfile(out, path)
 
-    errors, uncalculated = scan_values(path, formulas)
     cycles = circular_references(formulas, names)
     total_errors = sum(len(v) for v in errors.values())
     report |= {
@@ -293,6 +322,15 @@ def recalc(path, timeout, force):
         report["circular_references"] = cycles[:MAX_LOCATIONS]
     if uncalculated:
         report["uncalculated"] = summarize(uncalculated)
+    if report["status"] != "success":
+        return report
+    changed = apply_results(path, results, check_only, version)
+    if changed and check_only:
+        report["status"] = "errors_found"
+        report["stale"] = summarize(changed)
+    elif changed:
+        report["updated"] = True
+        report["refreshed"] = summarize(changed)
     return report
 
 
@@ -301,9 +339,13 @@ def main():
     parser.add_argument("workbook", type=Path)
     parser.add_argument("--timeout", type=int, default=120, help="seconds (default 120)")
     parser.add_argument("--force", action="store_true", help="recalculate despite external links")
+    parser.add_argument("--check-only", action="store_true", help="report stale results without writing")
     args = parser.parse_args()
 
-    report = recalc(args.workbook.resolve(), args.timeout, args.force)
+    try:
+        report = recalc(args.workbook.resolve(), args.timeout, args.force, args.check_only)
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile, SyntaxError) as error:
+        report = {"status": "failed", "updated": False, "error": str(error)}
     print(json.dumps(report, indent=2, ensure_ascii=False))
     sys.exit({"success": 0, "errors_found": 1}.get(report["status"], 2))
 

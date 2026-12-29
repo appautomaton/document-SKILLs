@@ -33,7 +33,7 @@ Skills for creating, reading, and manipulating PDF, PPTX, XLSX, and DOCX files.
 | openpyxl | `openpyxl` | xlsx | Excel file manipulation |
 | pandas | `pandas` | xlsx | Data analysis, table operations |
 | matplotlib | `matplotlib` | xlsx | Chart and visualization creation |
-| lxml | `lxml` | pptx, docx | XML processing and XSD schema validation |
+| lxml | `lxml` | pptx, docx, xlsx | OOXML validation and targeted updates to formula caches |
 | defusedxml | `defusedxml` | pptx, docx | Secure XML parsing (XXE protection) |
 
 ## Node.js
