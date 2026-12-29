@@ -34,19 +34,29 @@ def check(values, info):
     """Return (errors, values normalised to what the PDF stores)."""
     by_id = {f["field_id"]: f for f in info}
     errors, normalised = [], []
+    seen = {}
     for item in values:
         field_id, value = item.get("field_id"), item.get("value")
         field = by_id.get(field_id)
         if field is None:
             errors.append(f"`{field_id}` is not a field id; see field_info.json")
             continue
-        if item.get("page") != field["page"]:
-            errors.append(f"`{field_id}` is on page {field['page']}, not {item.get('page')}")
+        pages = sorted({w["page"] for w in field.get("widgets", [field])})
+        if item.get("page") not in pages:
+            errors.append(f"`{field_id}` appears on page(s) {pages}, not {item.get('page')}")
             continue
         if value is None:
             continue
         match field["type"]:
+            case "text":
+                value = str(value)
+                limit = field.get("max_length")
+                if limit and len(value) > limit:
+                    errors.append(f"`{field_id}` allows at most {limit} characters, got {len(value)}")
             case "checkbox":
+                if "checked_value" not in field:
+                    errors.append(f"`{field_id}` has no usable checkbox states")
+                    continue
                 allowed = [field["checked_value"], field["unchecked_value"]]
                 if value not in allowed:
                     errors.append(f"`{field_id}` is a checkbox: use {allowed[0]!r} to check it "
@@ -62,6 +72,14 @@ def check(values, info):
                     errors.append(f"`{field_id}` accepts {[o['value'] for o in options]}, not {value!r}")
                     continue
                 value = match
+            case _:
+                errors.append(f"`{field_id}` has unsupported field type {field['type']}")
+                continue
+        if field_id in seen:
+            if seen[field_id] != value:
+                errors.append(f"`{field_id}` has conflicting values for the same field")
+            continue
+        seen[field_id] = value
         normalised.append((field, value))
     return errors, normalised
 
@@ -122,14 +140,16 @@ def fill_pdf_fields(input_pdf, values_json, output_pdf):
     for field, value in normalised:
         # A choice is drawn with its display text and stored as its export value.
         shown = value["text"] if isinstance(value, dict) else value
-        by_page.setdefault(field["page"], {})[field["field_id"]] = shown
+        for widget in field.get("widgets", [field]):
+            by_page.setdefault(widget["page"], {})[field["field_id"]] = shown
     for page_number, page_values in by_page.items():
         writer.update_page_form_field_values(
             writer.pages[page_number - 1], page_values, auto_regenerate=False
         )
     for field, value in normalised:
         if isinstance(value, dict) and value["text"] != value["value"]:
-            set_stored_value(writer, field["page"], field["field_id"], value["value"])
+            for widget in field.get("widgets", [field]):
+                set_stored_value(writer, widget["page"], field["field_id"], value["value"])
 
     viewer_fonts = needs_viewer_fonts(normalised)
     writer.set_need_appearances_writer(viewer_fonts)

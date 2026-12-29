@@ -22,7 +22,7 @@ Run Python you write with its dependencies declared, either `uv run --with pypdf
 | Task | Use |
 |---|---|
 | Fill a form, fillable or flat | [forms.md](forms.md), always. It has scripts for every step. |
-| Text | pdfplumber, or `pdftotext -layout` from the command line. Text missing from pages that visibly have it means a scan: see [ocr.md](ocr.md). |
+| Text | Start with pdfplumber or `pdftotext -layout`. A page can have a selectable heading and a scanned table. Compare important numbers with the page image. For image-only regions, see [ocr.md](ocr.md). |
 | Tables | pdfplumber: see [tables.md](tables.md) |
 | New PDFs | reportlab: Platypus for flowing documents, canvas for exact placement |
 | Merge, split, rotate, crop, stamp, encrypt | pypdf: see [reference.md](reference.md) for the calls that keep bookmarks, links and orientation intact |
@@ -38,6 +38,7 @@ uv run <skill>/scripts/convert_pdf_to_images.py out.pdf check --pages 1-3
 
 ## Pitfalls that fail silently
 
+- **Redaction.** Covering text with a black rectangle leaves the underlying content accessible. Use a tool that removes it, then check the rendered page and extracted text before sharing a redacted copy.
 - **Two coordinate systems.** PDF coordinates start at the bottom-left of the page box, in points. pdfplumber and page images start at the top-left. The page box need not start at (0, 0), so read `page.cropbox.left` and `.bottom`.
 - **Rotated pages.** `/Rotate` turns a page only for display; content and form fields keep unrotated coordinates. Anything placed with a plain scale and y-flip lands in the wrong spot. Convert boxes with `scripts/pdf_coords.py`, and call `page.transfer_rotation_to_content()` before stamping.
 - **Non-Latin text in new PDFs.** reportlab's built-in fonts draw Chinese, Cyrillic and similar scripts as black boxes. Register and embed a TrueType font; see [reference.md](reference.md#fonts-for-new-pdfs).

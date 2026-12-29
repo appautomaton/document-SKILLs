@@ -10,8 +10,8 @@ Usage:
 Each entry has field_id, type (text, checkbox, radio_group, choice), page
 (1-based) and rect ([left, bottom, right, top] in PDF points, origin at the
 bottom-left of the page). Checkboxes add checked_value and unchecked_value,
-radio groups add radio_options, and choice fields add choice_options. See
-forms.md for the full format.
+radio groups add radio_options, and choice fields add choice_options. Repeated
+fields list every visible location in widgets. See forms.md for the full format.
 """
 
 import json
@@ -73,10 +73,14 @@ def get_field_info(reader: PdfReader):
     entries, radio_parents = {}, set()
     for field_id, field in fields.items():
         if field.get("/Kids"):
-            # A parent node; only button parents matter, as radio groups.
             if field.get("/FT") == "/Btn":
                 radio_parents.add(field_id)
-            continue
+                continue
+            # A terminal field can own several unnamed widgets. A named child,
+            # on the other hand, is a field in its own right.
+            if not any(k.get_object().get("/Subtype") == "/Widget"
+                       and not k.get_object().get("/T") for k in field["/Kids"]):
+                continue
         entries[field_id] = field_entry(field, field_id)
 
     # Locations live on the widget annotations of each page. Every option of a
@@ -85,10 +89,19 @@ def get_field_info(reader: PdfReader):
     for page_number, page in enumerate(reader.pages, 1):
         for annotation in page.get("/Annots", []):
             annotation = annotation.get_object()
+            if annotation.get("/Subtype") != "/Widget":
+                continue
             field_id = full_field_id(annotation)
             rect = [float(v) for v in annotation.get("/Rect", [0, 0, 0, 0])]
             if field_id in entries:
-                entries[field_id].update(page=page_number, rect=rect)
+                entry = entries[field_id]
+                if "page" in entry:
+                    first = {"page": entry["page"], "rect": entry["rect"]}
+                    entry.setdefault("widgets", [first]).append({"page": page_number, "rect": rect})
+                else:
+                    entry.update(page=page_number, rect=rect)
+                if entry["type"] == "text" and (limit := annotation.get_inherited("/MaxLen")):
+                    entry["max_length"] = int(limit)
             elif field_id in radio_parents:
                 try:
                     on = [v for v in annotation["/AP"]["/N"] if v != "/Off"]

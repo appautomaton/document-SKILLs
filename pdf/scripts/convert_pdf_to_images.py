@@ -43,10 +43,12 @@ def page_numbers(spec, count):
 def draw_fields(image, page, page_number, fields):
     draw = ImageDraw.Draw(image)
     for field in fields:
-        if field.get("page") != page_number:
-            continue
-        boxes = [(o["rect"], f'{field["field_id"]}={o["value"]}') for o in field.get("radio_options", [])]
-        boxes = boxes or [(field["rect"], field["field_id"])]
+        if "radio_options" in field:
+            boxes = [(o["rect"], f'{field["field_id"]}={o["value"]}')
+                     for o in field["radio_options"] if o.get("page", field["page"]) == page_number]
+        else:
+            boxes = [(w["rect"], field["field_id"]) for w in field.get("widgets", [field])
+                     if w["page"] == page_number]
         for rect, label in boxes:
             box = pdf_box_to_image(page, rect, image.size)
             draw.rectangle(box, outline="red", width=2)

@@ -126,6 +126,70 @@ def fill(run, tmp_path, form, values):
     return run(f"{SCRIPTS}/fill_fillable_fields.py", form, path, tmp_path / "filled.pdf")
 
 
+@pytest.fixture
+def repeated_form(tmp_path):
+    """One text field with a separate visible widget on each of two pages."""
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject, TextStringObject
+
+    pdf = tmp_path / "repeat.pdf"
+    c = canvas.Canvas(str(pdf), pagesize=(612, 792))
+    for i in range(2):
+        c.drawString(45, 720, "Name")
+        c.acroForm.textfield(name=f"field{i}", x=120, y=700, width=200, height=24)
+        c.showPage()
+    c.save()
+    writer = PdfWriter(clone_from=str(pdf))
+    form = writer.root_object["/AcroForm"]
+    kids = form["/Fields"]
+    parent = DictionaryObject({
+        NameObject("/FT"): NameObject("/Tx"),
+        NameObject("/T"): TextStringObject("name"),
+        NameObject("/MaxLen"): NumberObject(12),
+        NameObject("/Kids"): kids,
+        NameObject("/DA"): kids[0].get_object()["/DA"],
+    })
+    ref = writer._add_object(parent)
+    for kid in kids:
+        widget = kid.get_object()
+        for attr in ["/T", "/FT", "/MaxLen", "/V", "/DV"]:
+            widget.pop(attr, None)
+        widget[NameObject("/Parent")] = ref
+    form[NameObject("/Fields")] = ArrayObject([ref])
+    writer.write(pdf)
+    return pdf
+
+
+def test_repeated_field_lists_and_fills_every_visible_widget(run, repeated_form, tmp_path):
+    info = tmp_path / "info.json"
+    assert run(f"{SCRIPTS}/extract_form_field_info.py", repeated_form, info).code == 0
+    entries = json.loads(info.read_text())
+    assert [i["field_id"] for i in entries] == ["name"]
+    field = entries[0]
+    assert field["page"] == 1 and field["max_length"] == 12
+    assert [w["page"] for w in field["widgets"]] == [1, 2]
+    assert run(f"{SCRIPTS}/convert_pdf_to_images.py", repeated_form, "pages", "--fields", info).code == 0
+    for n in [1, 2]:
+        im = Image.open(tmp_path / f"pages/page_{n}_fields.png").convert("RGB")
+        assert pixels(im, (140, 78, 430, 125), is_red)
+    result = fill(run, tmp_path, repeated_form, [{"field_id": "name", "page": 2, "value": "Jane Doe"}])
+    assert result.code == 0, result.out + result.err
+    filled = tmp_path / "filled.pdf"
+    assert PdfReader(filled).get_fields()["name"]["/V"] == "Jane Doe"
+    assert run(f"{SCRIPTS}/flatten_form.py", filled, "flat.pdf").code == 0
+    assert ["Jane Doe" in page.extract_text() for page in PdfReader(tmp_path / "flat.pdf").pages] == [True, True]
+
+
+@pytest.mark.parametrize("values, reason", [
+    ([{"field_id": "name", "value": "Too many characters"}], "12"),
+    ([{"field_id": "name", "value": "Jane"}, {"field_id": "name", "page": 2, "value": "Alex"}],
+     "conflicting"),
+])
+def test_repeated_field_rejects_invalid_values(run, tmp_path, repeated_form, values, reason):
+    result = fill(run, tmp_path, repeated_form, values)
+    assert result.code == 1 and reason in result.out
+    assert not (tmp_path / "filled.pdf").exists()
+
+
 VALUES = [
     {"field_id": "name", "value": "Homer Simpson"},
     {"field_id": "adult", "value": "/Yes"},

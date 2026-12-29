@@ -16,11 +16,13 @@ A form with fillable fields is filled through those fields. A flat form, such as
 uv run <skill>/scripts/extract_form_field_info.py form.pdf field_info.json
 ```
 
-Each entry has `field_id`, `type`, `page` (1-based) and `rect` (PDF points). Each type adds the values it accepts:
+Check the source for existing digital signatures and XFA data before writing. Rewriting a signed PDF can invalidate the signature. An XFA viewer can display different values from those stored in the AcroForm. Preserve the original and use a compatible workflow in those cases.
+
+Each entry gives a `field_id`, a `type` and a 1-based `page`. The `rect` is in PDF points. A repeated text field lists all its locations in `widgets`. Supply its value once, using any listed page. The script updates every appearance and rejects conflicting values. Inspect every page where it appears.
 
 | type | Accepted values |
 |---|---|
-| `text` | any string |
+| `text` | a string within `max_length` when the form specifies one |
 | `checkbox` | `checked_value` (often `"/Yes"` or `"/On"`) or `unchecked_value` (`"/Off"`) |
 | `radio_group` | one `value` from `radio_options`, e.g. `"/blue"` |
 | `choice` | a `value` or `text` from `choice_options` |
