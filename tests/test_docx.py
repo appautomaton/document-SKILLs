@@ -225,20 +225,32 @@ def test_deleted_paragraph_disappears_on_accept(run, tmp_path, contract):
 
 @needs_node
 @needs_pandoc
-@pytest.mark.parametrize("maker", ["docx-js", "pandoc"])
-def test_comments_on_documents_that_already_have_comments_xml(run, tmp_path, maker):
+@pytest.mark.parametrize("maker", ["docx-js", "docx-js-with-comment", "pandoc"])
+def test_comments_and_replies_preserve_existing_threads(run, tmp_path, maker):
     src = tmp_path / "src.docx"
-    if maker == "docx-js":
+    if maker.startswith("docx-js"):
         (tmp_path / "mk.js").write_text(
-            'const fs = require("fs"); const { Document, Packer, Paragraph } = require("docx");\n'
-            'Packer.toBuffer(new Document({ sections: [{ children: [new Paragraph("The term is 30 days.")] }] }))'
-            '.then(b => fs.writeFileSync("src.docx", b));\n'
+            """const fs = require("fs");
+const { Document, Packer, Paragraph, TextRun, CommentRangeStart,
+        CommentRangeEnd, CommentReference } = require("docx");
+const withComment = process.argv[2] === "docx-js-with-comment";
+const comments = { children: [{ id: 0, author: "Jane", initials: "JD",
+    children: [new Paragraph("Confirm the date")] }] };
+const body = [new Paragraph("The term is 30 days.")];
+if (withComment) body.push(new Paragraph({ children: [
+    new CommentRangeStart(0), new TextRun("Effective date"),
+    new CommentRangeEnd(0), new TextRun({children: [new CommentReference(0)]})
+]}));
+Packer.toBuffer(new Document({sections: [{ children: body }],
+    ...(withComment ? {comments} : {})})).then(b => fs.writeFileSync("src.docx", b));
+"""
         )
-        subprocess.run(["node", "mk.js"], cwd=tmp_path, check=True,
+        subprocess.run(["node", "mk.js", maker], cwd=tmp_path, check=True,
                        env={"NODE_PATH": str(SKILL / "node_modules"), "PATH": "/usr/bin:/bin:" + shutil.which("node").rsplit("/", 1)[0]})
     else:
         subprocess.run(["pandoc", "-o", str(src)], input="The term is 30 days.\n", text=True, check=True)
-    assert "word/comments.xml" in zipfile.ZipFile(src).namelist()
+    if maker == "docx-js-with-comment":
+        assert b"Confirm the date" in zipfile.ZipFile(src).read("word/comments.xml")
     unpack(run, src)
     result = library(tmp_path, """
         doc = Document("unpacked")
@@ -252,6 +264,8 @@ def test_comments_on_documents_that_already_have_comments_xml(run, tmp_path, mak
     assert run(f"{OOXML}/validate.py", out, "--original", src).code == 0
     text = pandoc(out)
     assert "Check this" in text and "Checked" in text
+    if maker == "docx-js-with-comment":
+        assert "Confirm the date" in text
 
 
 def test_new_namespaces_are_declared_ignorable(run, tmp_path, contract):
