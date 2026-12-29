@@ -7,9 +7,9 @@
 Usage:
     uv run pack.py <input_directory> <office_file> [--force]
 
-Undoes the pretty-printing added by unpack.py, then checks that LibreOffice
-can open the result; a file it cannot open is deleted and the exit status is 1.
---force skips that check.
+Pack a temporary file and check that LibreOffice can open it before replacing
+the requested destination. A failed check leaves any previous output intact.
+--force explicitly skips the open check.
 """
 
 import argparse
@@ -40,13 +40,12 @@ def main():
 
     try:
         ok = pack_document(args.input_directory, args.output_file, validate=not args.force)
-    except ValueError as e:
+    except (OSError, ValueError) as e:
         sys.exit(f"Error: {e}")
     if args.force:
         print("Warning: skipped the open check; the file may be corrupt", file=sys.stderr)
     elif not ok:
-        sys.exit("LibreOffice could not open the packed file, so it was deleted. "
-                 "Run validate.py on the directory to find the problem.")
+        sys.exit("No output was replaced. Check LibreOffice and run validate.py on the input directory.")
 
 
 def pack_document(input_dir, output_file, validate=False):
@@ -56,6 +55,8 @@ def pack_document(input_dir, output_file, validate=False):
         raise ValueError(f"{input_dir} is not a directory")
     if output_file.suffix.lower() not in OPEN_CHECK_TARGETS:
         raise ValueError(f"{output_file} must be a .docx, .pptx, or .xlsx file")
+    if output_file.resolve().is_relative_to(input_dir.resolve()):
+        raise ValueError("Choose an output file outside the unpacked directory.")
 
     with tempfile.TemporaryDirectory() as temp_dir:
         content = Path(temp_dir) / "content"
@@ -69,13 +70,17 @@ def pack_document(input_dir, output_file, validate=False):
             key=lambda f: (f.name != "[Content_Types].xml", str(f.relative_to(content))),
         )
         output_file.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(output_file, "w", zipfile.ZIP_DEFLATED) as zf:
-            for f in files:
-                zf.write(f, f.relative_to(content))
-
-    if validate and not opens_in_libreoffice(output_file):
-        output_file.unlink()
-        return False
+        # Keep the staged file on the destination volume so replace is atomic.
+        with tempfile.TemporaryDirectory(dir=output_file.parent) as stage:
+            packed = Path(stage) / output_file.name
+            with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as zf:
+                for f in files:
+                    zf.write(f, f.relative_to(content))
+            if validate and not opens_in_libreoffice(packed):
+                return False
+            if output_file.is_file():
+                shutil.copymode(output_file, packed)
+            packed.replace(output_file)
     return True
 
 
@@ -85,9 +90,6 @@ def opens_in_libreoffice(path):
             soffice.convert(path, out, OPEN_CHECK_TARGETS[path.suffix.lower()], timeout=120)
             return True
         except soffice.SofficeError as e:
-            if "not found" in str(e) or "timed out" in str(e):
-                print(f"Warning: open check skipped: {e}", file=sys.stderr)
-                return True
             print(f"Open check failed: {e}", file=sys.stderr)
             return False
 

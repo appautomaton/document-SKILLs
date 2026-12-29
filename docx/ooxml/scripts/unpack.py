@@ -22,6 +22,8 @@ if len(sys.argv) != 3:
     sys.exit("Usage: uv run unpack.py <office_file> <output_dir>")
 input_file, output_path = Path(sys.argv[1]), Path(sys.argv[2])
 
+if output_path.exists() and (not output_path.is_dir() or any(output_path.iterdir())):
+    sys.exit(f"Choose an empty directory. Reusing {output_path} could mix files from two documents.")
 output_path.mkdir(parents=True, exist_ok=True)
 with zipfile.ZipFile(input_file) as zf:
     zf.extractall(output_path)

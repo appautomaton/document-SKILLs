@@ -1,10 +1,14 @@
 """The shared OOXML scripts (unpack, pack, validate, render), as bundled in docx and pptx."""
 
+import os
 import re
+import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 from docx import Document
+from PIL import Image
 from pptx import Presentation
 
 OOXML = "docx/ooxml/scripts"
@@ -101,6 +105,46 @@ def test_pack_keeps_whitespace_only_text(run, tmp_path, reviewed):
     assert run(f"{OOXML}/pack.py", tmp_path / "u", out).code == 0
     xml = zipfile.ZipFile(out).read("word/document.xml").decode()
     assert '<w:delText xml:space="preserve"> </w:delText>' in xml
+
+
+def test_unpack_rejects_a_reused_folder_before_writing(run, tmp_path, contract):
+    dest = tmp_path / "unpacked"
+    dest.mkdir()
+    (dest / "old-header.xml").write_text("Earlier client")
+    result = run(f"{OOXML}/unpack.py", contract, dest)
+    assert result.code != 0 and "empty" in result.err
+    assert [p.name for p in dest.iterdir()] == ["old-header.xml"]
+
+
+@pytest.mark.parametrize("failure", ["no_output", "partial_export"])
+def test_pack_preserves_existing_destination_on_open_failure(run, tmp_path, contract, monkeypatch, failure):
+    unpack(run, contract, tmp_path / "input")
+    out = tmp_path / "deliverable.docx"
+    out.write_bytes(b"previous output")
+    fake = tmp_path / "soffice"
+    fake.write_text(
+        "#!/bin/sh\n"
+        + ('while [ "$1" != "--outdir" ] && [ "$#" -gt 0 ]; do shift; done\n'
+           'if [ "$#" -ge 3 ]; then echo broken > "$2/$(basename "$3" .docx).html"; fi\n'
+           if failure == "partial_export" else "")
+        + "echo 'conversion failed' >&2\nexit 1\n"
+    )
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    result = run(f"{OOXML}/pack.py", tmp_path / "input", out)
+    assert result.code != 0 and "conversion failed" in result.err
+    assert out.read_bytes() == b"previous output"
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS font discovery")
+def test_render_chinese_writes_visible_glyphs(run, tmp_path, monkeypatch):
+    monkeypatch.delenv("FONTCONFIG_FILE", raising=False)
+    monkeypatch.delenv("FONTCONFIG_PATH", raising=False)
+    src = docx_with_body(tmp_path / "zh.docx", "<w:p><w:r><w:t>合同期限为三十天</w:t></w:r></w:p>")
+    result = run(f"{OOXML}/render.py", src, tmp_path / "pages")
+    assert result.code == 0, result.err
+    with Image.open(Path(result.out.strip())) as im:
+        assert im.convert("L").getextrema()[0] < 128, "Chinese document rendered as a blank page"
 
 
 def test_literal_non_ascii_text_survives_unpack_edit_pack(run, tmp_path):

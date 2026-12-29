@@ -13,6 +13,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -60,6 +61,26 @@ def _write_settings(profile, settings):
     )
 
 
+def _env(profile):
+    """Let headless LibreOffice find the Mac's fonts without changing the user's settings."""
+    env = os.environ.copy()
+    if sys.platform != "darwin" or env.get("FONTCONFIG_FILE") or env.get("FONTCONFIG_PATH"):
+        return env
+    for prefix in ("/opt/homebrew", "/usr/local", ""):
+        config = Path(prefix + "/etc/fonts/fonts.conf")
+        if config.is_file():
+            env["FONTCONFIG_FILE"] = str(config)
+            return env
+    config = Path(profile) / "fonts.conf"
+    config.write_text(
+        "<fontconfig><dir>/System/Library/Fonts</dir><dir>/Library/Fonts</dir>"
+        "<dir>~/Library/Fonts</dir><cachedir prefix='relative'>cache</cachedir></fontconfig>",
+        encoding="utf-8",
+    )
+    env["FONTCONFIG_FILE"] = str(config)
+    return env
+
+
 def run(args, timeout=120, settings=None):
     """Run soffice with `args` in a fresh profile; return the CompletedProcess.
 
@@ -83,6 +104,7 @@ def run(args, timeout=120, settings=None):
         ]
         proc = subprocess.Popen(
             cmd,
+            env=_env(profile),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -114,7 +136,7 @@ def convert(src, outdir, target, timeout=120, settings=None):
         timeout=timeout,
         settings=settings,
     )
-    if not out.exists():
+    if result.returncode or not out.is_file() or not out.stat().st_size:
         detail = (result.stderr or result.stdout).strip() or "no output produced"
-        raise SofficeError(f"LibreOffice could not convert {src.name}: {detail}")
+        raise SofficeError(f"LibreOffice could not convert {src.name} (exit {result.returncode}): {detail}")
     return out

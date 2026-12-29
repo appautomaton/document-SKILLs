@@ -99,7 +99,7 @@ The replacements file has the same shape, with `paragraphs` for each shape to fi
 
 ## Editing slide XML
 
-Read `ooxml.md` first. Then unpack, edit, validate after each change, and pack:
+Read `ooxml.md` first. Unpack into a new or empty directory, edit, validate after each change, and pack. The packer checks a temporary copy in LibreOffice before replacing the destination. If the check fails, any old file there is still the previous version.
 
 ```bash
 uv run <skill>/ooxml/scripts/unpack.py deck.pptx unpacked
