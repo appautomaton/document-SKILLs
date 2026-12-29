@@ -2,6 +2,7 @@
 Validator for tracked changes in Word documents.
 """
 
+import re
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
@@ -12,10 +13,11 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 P, T, DEL_TEXT, R_PR = f"{W}p", f"{W}t", f"{W}delText", f"{W}rPr"
 INS, DEL, MOVE_TO, MOVE_FROM = f"{W}ins", f"{W}del", f"{W}moveTo", f"{W}moveFrom"
 AUTHOR, DATE = f"{W}author", f"{W}date"
+STORY = re.compile(r"word/(?:document|footnotes|endnotes|header[^/]*|footer[^/]*)\.xml")
 
 
 class RedliningValidator:
-    """Checks that every change to word/document.xml is a tracked change.
+    """Check tracked text in the main document, headers, footers and notes.
 
     Rejecting every tracked change must give back the original's text, so an
     edit made without tracking shows up as a difference, whoever the author.
@@ -37,27 +39,33 @@ class RedliningValidator:
             print(f"FAILED - document.xml not found at {modified_file}")
             return False
 
-        with tempfile.TemporaryDirectory() as temp_dir:
-            try:
-                with zipfile.ZipFile(self.original_docx) as zf:
-                    zf.extract("word/document.xml", temp_dir)
-                original = ET.parse(Path(temp_dir) / "word" / "document.xml").getroot()
-                modified = ET.parse(modified_file).getroot()
-            except (KeyError, zipfile.BadZipFile, ET.ParseError) as e:
-                print(f"FAILED - Could not read the documents to compare: {e}")
-                return False
-
         problems = []
-        original_text, modified_text = rejected_text(original), rejected_text(modified)
-        if original_text != modified_text:
-            problems.append(self._untracked_report(original_text, modified_text))
-        problems.extend(self._altered_insertions(original, modified))
+        try:
+            with zipfile.ZipFile(self.original_docx) as archive:
+                before = {n for n in archive.namelist() if STORY.fullmatch(n)}
+                if "word/document.xml" not in before:
+                    raise ValueError("Original has no word/document.xml")
+                after = {f"word/{p.name}" for p in (self.unpacked_dir / "word").glob("*.xml")
+                         if STORY.fullmatch(f"word/{p.name}")}
+                # Include removed and newly created parts. Never let an insertion in
+                # a header cancel out a deletion in the body.
+                for name in sorted(before | after):
+                    original = ET.fromstring(archive.read(name)) if name in before else ET.Element("empty")
+                    modified = ET.parse(self.unpacked_dir / name).getroot() if name in after else ET.Element("empty")
+                    old, new = rejected_text(original), rejected_text(modified)
+                    if old != new:
+                        problems.append(f"{name}\n{self._untracked_report(old, new)}")
+                    for error in self._altered_insertions(original, modified):
+                        problems.append(f"{name}\n{error}")
+        except (OSError, ValueError, zipfile.BadZipFile, ET.ParseError) as e:
+            print(f"FAILED - Could not read the documents to compare: {e}")
+            return False
 
         if problems:
             print("\n\n".join(problems))
             return False
         if self.verbose:
-            print("PASSED - All changes are tracked")
+            print("PASSED - Checked tracked text in the body, headers, footers, footnotes and endnotes")
         return True
 
     def _altered_insertions(self, original, modified):

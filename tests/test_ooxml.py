@@ -72,6 +72,53 @@ def test_untracked_edit_fails_whatever_the_author(run, tmp_path, contract):
     assert result.code == 1 and "not tracked" in result.out
 
 
+@pytest.mark.parametrize("part", ["header", "footer"])
+def test_review_checks_text_outside_the_body(run, tmp_path, part):
+    src = tmp_path / "review.docx"
+    doc = Document()
+    doc.add_paragraph("The body is unchanged.")
+    getattr(doc.sections[0], part).paragraphs[0].text = "内部审阅"
+    doc.save(src)
+    dest = tmp_path / "unpacked"
+    unpack(run, src, dest)
+    xml = dest / "word" / f"{part}1.xml"
+    original = xml.read_text()
+    edit(xml, "内部审阅", "Approved")
+    result = validate(run, dest, src)
+    assert result.code == 1 and xml.name in result.out and "not tracked" in result.out
+    xml.write_text(original.replace("<w:r>", f'<w:ins w:id="101" {BOT}>'
+                                    '<w:r><w:t>New </w:t></w:r></w:ins><w:r>', 1))
+    result = validate(run, dest, src)
+    assert result.code == 0, result.out
+
+
+@pytest.mark.parametrize("kind", ["footnote", "endnote"])
+def test_review_checks_note_text(run, tmp_path, kind):
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+    from docx.oxml import parse_xml
+    from docx.oxml.ns import nsdecls
+
+    doc = Document()
+    mark = f'<w:{kind}Reference {nsdecls("w")} w:id="1"/>'
+    doc.add_paragraph("A claim.").add_run()._r.append(parse_xml(mark))
+    name = f"word/{kind}s.xml"
+    data = (f'<w:{kind}s {nsdecls("w")}><w:{kind} w:id="1">'
+            f'<w:p><w:r><w:t>Old note</w:t></w:r></w:p></w:{kind}></w:{kind}s>')
+    part = Part(PackURI("/" + name),
+                f"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}s+xml",
+                data.encode(), doc.part.package)
+    doc.part.relate_to(part, f"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}s")
+    src = tmp_path / "notes.docx"
+    doc.save(src)
+    dest = tmp_path / "unpacked"
+    unpack(run, src, dest)
+    assert validate(run, dest, src).code == 0
+    edit(dest / name, "Old note", "New note")
+    result = validate(run, dest, src)
+    assert result.code == 1 and name in result.out and "not tracked" in result.out
+
+
 def test_tracked_edit_passes(run, tmp_path, contract):
     xml = unpack(run, contract, tmp_path / "u")
     edit(xml, r"<w:r>\s*<w:t>The term is 30 days.</w:t>\s*</w:r>",

@@ -41,7 +41,7 @@ done
 
 | Skill | What it does |
 |---|---|
-| [docx](docx/) | Create, redline, comment on, and read Word documents — real tracked changes, checked so no edit goes untracked |
+| [docx](docx/) | Read, create and annotate Word files, then check tracked text in the body, headers, footers and notes |
 | [pdf](pdf/) | Extract text/tables, fill fillable and flat forms, merge/split/stamp, OCR scanned pages |
 | [pptx](pptx/) | Build decks from HTML as native slides, fill templates, duplicate and reorder slides, edit speaker notes |
 | [xlsx](xlsx/) | Create/edit workbooks with live formulas, then recalculate and get every error, circular reference, and broken function by cell |
