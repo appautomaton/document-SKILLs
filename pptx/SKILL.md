@@ -24,7 +24,8 @@ Run Python you write with its dependencies declared, either `uv run --with pytho
 | Read a deck's text | `uv run --with 'markitdown[pptx]' python -m markitdown deck.pptx` |
 | New deck, no template | html2pptx, below. Read `html2pptx.md` and `design.md` first. |
 | New deck from a template | Template workflow, below |
-| Change an existing deck | python-pptx for text and shapes. Slide XML (`ooxml.md`) for what python-pptx can't reach. |
+| Change a few text boxes | Run `inventory.py`, then `replace.py --patch` with just the shapes you want to change. |
+| Change other parts of an existing deck | Use python-pptx for shapes or edit slide XML (`ooxml.md`). |
 | Speaker notes | `scripts/notes.py` |
 
 markitdown labels slides from 1 (`<!-- Slide number: 1 -->`); every script here counts from 0. To take on an existing deck's look, read `ppt/theme/theme1.xml` from the unpacked file (`<a:clrScheme>`, `<a:fontScheme>`) and look at its thumbnail grid.
@@ -94,7 +95,9 @@ The replacements file has the same shape, with `paragraphs` for each shape to fi
   - `bullet` with `level`
 - Carry over the properties the inventory shows for the slot, so the template's styling holds.
 - Never type bullet characters. Bulleted paragraphs are left-aligned automatically.
-- **On each slide listed, every text shape is cleared and then filled.** A shape left out of the file ends up empty, which removes leftover template text. Slides not listed are untouched.
+- **For a targeted edit**, use `uv run <skill>/scripts/replace.py deck.pptx changes.json edited.pptx --patch`. Omitted shapes keep their text. Use `"paragraphs": []` to clear one explicitly. Text-only changes preserve styling for a single run per paragraph. Edit individual runs or XML when a paragraph mixes styles.
+- **For a template**, the default command clears every inventoried text box on each listed slide before filling it. Omitted boxes end up empty. Both modes leave unlisted slides alone.
+- Tables and chart series need their own edits. Review them with markitdown before and after replacement and check the rendered slides for sample prices, labels and artwork.
 - replace.py saves nothing if a key doesn't exist ("Shape 'shape-9' not found on 'slide-0'. Available shapes: …") or if new text overflows its box more than the old text did ("Text overflow worsened: slide-0/shape-2: …"). Shorten the text or choose a roomier layout.
 
 ## Editing slide XML

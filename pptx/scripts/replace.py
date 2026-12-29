@@ -5,20 +5,21 @@
 """Apply text replacements to PowerPoint presentation.
 
 Usage:
-    uv run replace.py <input.pptx> <replacements.json> <output.pptx>
+    uv run replace.py <input.pptx> <replacements.json> <output.pptx> [--patch]
 
 The replacements JSON has the structure inventory.py writes. On every slide
 listed in it, each text shape is cleared and then filled from its
 "paragraphs", so shapes left out end up empty. Slides not listed are left
-exactly as they are.
+exactly as they are. With --patch, only the named shapes are edited.
 """
 
+import argparse
 import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List
 
-from inventory import InventoryData, extract_text_inventory
+from inventory import InventoryData, collect_shapes_with_absolute_positions, extract_text_inventory
 from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.dml import MSO_THEME_COLOR
@@ -174,8 +175,11 @@ def validate_replacements(inventory: InventoryData, replacements: Dict) -> List[
     """
     errors = []
 
+    if not isinstance(replacements, dict) or not replacements:
+        return ["Expected a nonempty object mapping slides to shapes"]
     for slide_key, shapes_data in replacements.items():
-        if not slide_key.startswith("slide-"):
+        if not isinstance(shapes_data, dict):
+            errors.append(f"{slide_key}: expected an object mapping shapes to paragraphs")
             continue
 
         # Check if slide exists
@@ -184,19 +188,25 @@ def validate_replacements(inventory: InventoryData, replacements: Dict) -> List[
             continue
 
         # Check each shape
-        for shape_key in shapes_data.keys():
-            if shape_key not in inventory[slide_key]:
-                available = []
-                for k, shape_data in inventory[slide_key].items():
-                    paragraphs = shape_data.paragraphs
-                    preview = paragraphs[0].text if paragraphs else ""
-                    if len(preview) > 50:
-                        preview = preview[:50] + "..."
-                    available.append(f"{k} ('{preview}')" if preview else k)
-                errors.append(
-                    f"Shape '{shape_key}' not found on '{slide_key}'. "
-                    f"Available shapes: {', '.join(available) or 'none'}"
-                )
+        for shape_key, detail in shapes_data.items():
+            if shape_key in inventory[slide_key]:
+                paragraphs = detail.get("paragraphs") if isinstance(detail, dict) else None
+                if not isinstance(paragraphs, list) or not all(
+                    isinstance(p, dict) and isinstance(p.get("text"), str) for p in paragraphs
+                ):
+                    errors.append(f"{slide_key}/{shape_key}: expected paragraphs with text, or [] to clear")
+                continue
+            available = []
+            for k, shape_data in inventory[slide_key].items():
+                paragraphs = shape_data.paragraphs
+                preview = paragraphs[0].text if paragraphs else ""
+                if len(preview) > 50:
+                    preview = preview[:50] + "..."
+                available.append(f"{k} ('{preview}')" if preview else k)
+            errors.append(
+                f"Shape '{shape_key}' not found on '{slide_key}'. "
+                f"Available shapes: {', '.join(available) or 'none'}"
+            )
 
     return errors
 
@@ -211,15 +221,15 @@ def check_duplicate_keys(pairs):
     return result
 
 
-def apply_replacements(pptx_file: str, json_file: str, output_file: str):
+def apply_replacements(pptx_file: str, json_file: str, output_file: str, patch=False):
     """Apply text replacements from JSON to PowerPoint presentation."""
 
     # Load presentation
     prs = Presentation(pptx_file)
 
-    # Get inventory of all text shapes (returns ShapeData objects)
-    # Pass prs to use same Presentation instance
-    inventory = extract_text_inventory(Path(pptx_file), prs)
+    # Reading font properties can create XML nodes. Inspect a separate copy so
+    # edits never materialise those nodes in unrelated shapes or on other slides.
+    inventory = extract_text_inventory(Path(pptx_file))
 
     # Detect text overflow in original presentation
     original_overflow = detect_frame_overflow(inventory)
@@ -256,31 +266,33 @@ def apply_replacements(pptx_file: str, json_file: str, output_file: str):
             print(f"Warning: Slide {slide_index} not found")
             continue
 
-        # Process each shape from inventory
+        shapes = {item.shape.shape_id: item.shape for parent in prs.slides[slide_index].shapes
+                  for item in collect_shapes_with_absolute_positions(parent)}
         for shape_key, shape_data in shapes_dict.items():
+            if patch and shape_key not in replacements[slide_key]:
+                continue
             shapes_processed += 1
-
-            # Get the shape directly from ShapeData
-            shape = shape_data.shape
-            if not shape:
-                print(f"Warning: {shape_key} has no shape reference")
+            shape = shapes[shape_data.shape.shape_id]
+            text_frame = shape.text_frame
+            new_paras = replacements[slide_key].get(shape_key, {}).get("paragraphs", [])
+            if patch and len(new_paras) == len(text_frame.paragraphs) and all(
+                set(spec) == {"text"} and len(para.runs) == 1 and para.text == para.runs[0].text
+                for para, spec in zip(text_frame.paragraphs, new_paras)
+            ):
+                for para, spec in zip(text_frame.paragraphs, new_paras):
+                    para.runs[0].text = spec["text"]
+                shapes_replaced += 1
                 continue
 
-            # ShapeData already validates text_frame in __init__
-            text_frame = shape.text_frame  # type: ignore
-
-            text_frame.clear()  # type: ignore
+            text_frame.clear()
             shapes_cleared += 1
-
-            # Check for replacement paragraphs
-            replacement_shape_data = replacements.get(slide_key, {}).get(shape_key, {})
-            if "paragraphs" not in replacement_shape_data:
+            if not new_paras:
                 continue
 
             shapes_replaced += 1
 
             # Add replacement paragraphs
-            for i, para_data in enumerate(replacement_shape_data["paragraphs"]):
+            for i, para_data in enumerate(new_paras):
                 if i == 0:
                     p = text_frame.paragraphs[0]  # type: ignore
                 else:
@@ -355,13 +367,13 @@ def apply_replacements(pptx_file: str, json_file: str, output_file: str):
 
 def main():
     """Main entry point for command-line usage."""
-    if len(sys.argv) != 4:
-        print(__doc__)
-        sys.exit(1)
-
-    input_pptx = Path(sys.argv[1])
-    replacements_json = Path(sys.argv[2])
-    output_pptx = Path(sys.argv[3])
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("input", type=Path)
+    parser.add_argument("replacements", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--patch", action="store_true", help="Preserve every unlisted shape")
+    args = parser.parse_args()
+    input_pptx, replacements_json, output_pptx = args.input, args.replacements, args.output
 
     if not input_pptx.exists():
         print(f"Error: Input file '{input_pptx}' not found")
@@ -372,7 +384,7 @@ def main():
         sys.exit(1)
 
     try:
-        apply_replacements(str(input_pptx), str(replacements_json), str(output_pptx))
+        apply_replacements(str(input_pptx), str(replacements_json), str(output_pptx), patch=args.patch)
     except ValueError as e:  # Problems already explained above
         sys.exit(f"Error: {e}")
     except Exception as e:

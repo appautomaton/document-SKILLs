@@ -29,6 +29,7 @@ import argparse
 import json
 import platform
 import sys
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -535,33 +536,26 @@ class ShapeData:
             self.inches_to_pixels(usable_height),
         )
 
-    def _wrap_text_line(self, line: str, max_width_px: int, draw, font) -> List[str]:
-        """Wrap a single line of text to fit within max_width_px."""
-        if not line:
-            return [""]
-
-        # Use textlength for efficient width calculation
-        if draw.textlength(line, font=font) <= max_width_px:
-            return [line]
-
-        # Need to wrap - split into words
-        wrapped = []
-        words = line.split(" ")
-        current_line = ""
-
-        for word in words:
-            test_line = current_line + (" " if current_line else "") + word
-            if draw.textlength(test_line, font=font) <= max_width_px:
-                current_line = test_line
-            else:
-                if current_line:
-                    wrapped.append(current_line)
-                current_line = word
-
-        if current_line:
-            wrapped.append(current_line)
-
-        return wrapped
+    def _wrap_text_line(self, line: str, max_width_px: int, draw, font, em_px: float) -> List[str]:
+        """Estimate line breaks at spaces and between wide CJK characters."""
+        wrapped, current, width, start = [], "", 0.0, 0
+        for i, char in enumerate(line + " "):
+            wide = unicodedata.east_asian_width(char) in ("W", "F")
+            if not char.isspace() and not wide:
+                continue
+            # A Latin fallback can draw CJK as narrow missing-glyph symbols.
+            # Use one em for a full-width character even if the font lacks it.
+            for token in (line[start:i], char):
+                if not token:
+                    continue
+                advance = em_px if token == char and wide else draw.textlength(token, font=font)
+                if not token.isspace() and current and width + advance > max_width_px:
+                    wrapped.append(current.rstrip())
+                    current, width = "", 0.0
+                current += token
+                width += advance
+            start = i + 1
+        return wrapped + [current.rstrip()]
 
     def _estimate_frame_overflow(self) -> None:
         """Estimate if text overflows the shape bounds using PIL text measurement."""
@@ -595,13 +589,14 @@ class ShapeData:
 
             # Load font for this paragraph
             font_name = para_data.font_name or "Arial"
-            font_size = int(para_data.font_size or default_font_size)
+            font_size = para_data.font_size or default_font_size
+            em_px = font_size * 96 / 72
 
             font = None
             font_path = self.get_font_path(font_name)
             if font_path:
                 try:
-                    font = ImageFont.truetype(font_path, size=font_size)
+                    font = ImageFont.truetype(font_path, size=max(1, round(em_px)))
                 except Exception:
                     font = ImageFont.load_default()
             else:
@@ -610,7 +605,7 @@ class ShapeData:
             # Wrap all lines in this paragraph
             all_wrapped_lines = []
             for line in paragraph.text.split("\n"):
-                wrapped = self._wrap_text_line(line, usable_width_px, draw, font)
+                wrapped = self._wrap_text_line(line, usable_width_px, draw, font, em_px)
                 all_wrapped_lines.extend(wrapped)
 
             if all_wrapped_lines:

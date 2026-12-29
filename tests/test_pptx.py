@@ -1,5 +1,6 @@
 """The pptx skill: html2pptx and the template scripts, run the way SKILL.md says."""
 
+import json
 import os
 import re
 import shutil
@@ -269,6 +270,59 @@ def test_replace_names_the_shapes_that_exist(run, tmp_path, text_deck):
     result = run("pptx/scripts/replace.py", text_deck, tmp_path / "bad.json", tmp_path / "x.pptx")
     assert result.code == 1 and "Traceback" not in result.out + result.err
     assert "Available shapes: shape-0 ('Old title'), shape-1 ('Old body')" in result.out
+
+
+@pytest.mark.parametrize("patch", [False, True])
+def test_targeted_title_edit_preserves_body_and_unlisted_slide(run, tmp_path, text_deck, patch):
+    prs = Presentation(text_deck)
+    first = prs.slides[0]
+    first.shapes.title.text_frame.paragraphs[0].runs[0].font.italic = True
+    first.notes_slide.notes_text_frame.text = "Check the chart source"
+    prs.save(text_deck)
+    original = Presentation(text_deck)
+    original_body = original.slides[0].placeholders[1].element.xml
+    plan = tmp_path / "patch.json"
+    plan.write_text('{"slide-0": {"shape-0": {"paragraphs": [{"text":"Updated"}]}}}')
+    out = tmp_path / "updated.pptx"
+    result = run("pptx/scripts/replace.py", text_deck, plan, out, *(["--patch"] if patch else []))
+    assert result.code == 0, result.out + result.err
+    updated = Presentation(out)
+    slide = updated.slides[0]
+    assert slide.shapes.title.text == "Updated"
+    assert slide.notes_slide.notes_text_frame.text == "Check the chart source"
+    assert updated.slides[1].placeholders[1].text == "Keep body"
+    if patch:
+        assert slide.placeholders[1].element.xml == original_body
+        assert slide.shapes.title.text_frame.paragraphs[0].runs[0].font.italic
+        assert updated.slides[1]._element.xml == original.slides[1]._element.xml
+    else:
+        assert not slide.placeholders[1].text
+
+
+def test_wrapped_chinese_overflow_does_not_replace_previous_output(run, tmp_path):
+    prs = Presentation()
+    box = prs.slides.add_slide(prs.slide_layouts[6]).shapes.add_textbox(
+        Inches(1), Inches(1), Inches(3), Inches(1))
+    box.text_frame.word_wrap = True
+    box.text = "原稿"
+    box.text_frame.paragraphs[0].runs[0].font.size = Pt(20)
+    src = tmp_path / "narrow.pptx"
+    prs.save(src)
+    plan = tmp_path / "text.json"
+    para = {"text": "本季度增长的三分之二来自续约客户，新增客户数量基本持平。" * 8, "font_size": 20}
+    plan.write_text(json.dumps({"slide-0": {"shape-0": {"paragraphs": [para]}}}))
+    out = tmp_path / "previous.pptx"
+    out.write_bytes(b"previous version")
+    result = run("pptx/scripts/replace.py", src, plan, out)
+    assert result.code == 1 and "overflow" in result.out
+    assert out.read_bytes() == b"previous version"
+
+
+def test_omitted_paragraphs_cannot_silently_erase_a_shape(run, tmp_path, text_deck):
+    (tmp_path / "bad.json").write_text('{"slide-0":{"shape-0":{"text":"Headline"}}}')
+    result = run("pptx/scripts/replace.py", text_deck, "bad.json", "output.pptx")
+    assert result.code == 1 and "paragraphs" in result.out + result.err
+    assert not (tmp_path / "output.pptx").exists()
 
 
 def test_inventory_places_grouped_shapes_where_they_are(run, tmp_path):
