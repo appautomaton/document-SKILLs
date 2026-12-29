@@ -7,6 +7,7 @@ Skills for creating, reading, and manipulating PDF, PPTX, XLSX, and DOCX files.
 ## Python
 
 - Always use `uv run` to execute Python scripts in these skills.
+- When testing the same scripts on two Python versions at once, give each interpreter its own `UV_CACHE_DIR`. Otherwise one process can replace the other interpreter's script environment during an import. A normal single-version run can use the default cache.
 - All directly-run scripts declare their dependencies via PEP 723 inline metadata — `uv run` resolves them automatically. (Library modules imported by those scripts inherit the runner's environment and need no header of their own.) No manual `pip install` needed.
 - When writing a new script, add a PEP 723 header:
   ```python
@@ -38,7 +39,7 @@ Skills for creating, reading, and manipulating PDF, PPTX, XLSX, and DOCX files.
 
 ## Node.js
 
-Each skill that needs Node packages has its own `package.json` and `node_modules/`. Run `npm install` in the skill directory once to set up.
+Each Node-based skill has its own package manifest and lockfile. Use `npm ci` in a clean checkout to reproduce the tested versions. After updating a dependency, check the lockfile and run the corresponding document tests.
 
 | Skill | Packages |
 |-------|----------|
