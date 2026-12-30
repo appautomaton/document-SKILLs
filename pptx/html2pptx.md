@@ -99,7 +99,7 @@ PptxGenJS makes some mistakes in the files it writes. Some XML breaks the schema
 - `lineSize`, `lineDataSymbol`
 - `showPercent` (pie)
 
-Data comes as series: `[{ name, labels, values }]`. Pie and doughnut take one series. Scatter is the odd one out: the first series holds the X values, and each later series holds Y values only.
+Data comes as series: `[{ name, labels, values }]`. Pie and doughnut take one series. Scatter is the odd one out: the first series holds the X values, and each later series holds Y values only. `BUBBLE` works the same way, with `sizes` beside the `values`. A bubble of size 0 is not drawn, and its size is an empty cell under Edit Data.
 
 ```javascript
 slide.addChart(pptx.charts.SCATTER, [

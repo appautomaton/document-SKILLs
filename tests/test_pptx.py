@@ -220,14 +220,38 @@ def test_svg_pictures_stay_vector(run, workdir):
 
 @needs_node
 def test_inline_svg_is_reported(workdir):
-    (workdir / "bad.html").write_text(slide_html(
-        f"<h1>Chart</h1>{SVG.replace('<svg', '<svg width=100 height=50')}"
-        '<svg width="0" height="0"><defs></defs></svg>'
-    ))
-    (workdir / "build.js").write_text(build_script("  await html2pptx('bad.html', pptx);"))
+    drawing = SVG.replace("<svg", "<svg width=100 height=50")
+    pages = {
+        "plain": drawing,
+        "decorative": drawing.replace("<svg", '<svg aria-hidden="true"'),
+        "one part shown": f'<div style="visibility:hidden">{drawing.replace("<path", "<path visibility=visible")}</div>',
+    }
+    for name, body in pages.items():
+        (workdir / f"{name}.html").write_text(slide_html(f"<h1>Chart</h1>{body}"))
+    (workdir / "build.js").write_text(build_script(f"""
+  for (const name of {json.dumps(list(pages))}) {{
+    await html2pptx(name + '.html', pptx).then(() => console.log(name + ' passed'), (e) => console.log(e.message));
+  }}"""))
     built = node("build.js", workdir)
-    assert built.returncode == 1
-    assert built.stderr.count("inline <svg>") == 1 and "<img" in built.stderr
+    assert built.returncode == 0, built.stderr
+    assert built.stdout.count("inline <svg>") == len(pages) and built.stdout.count("<img") == len(pages), built.stdout
+
+
+@needs_node
+def test_svg_that_draws_nothing_or_is_a_placeholder_passes(workdir):
+    drawing = SVG.replace("<svg", "<svg width=100 height=50")
+    sprite = f'<svg><defs><path id="p" d="M0 0h9v9z"/></defs><symbol id="s">{SVG}</symbol></svg>'
+    (workdir / "s.html").write_text(slide_html(
+        f'<h1>Chart</h1><div style="visibility:hidden">{drawing}</div><div style="opacity:0">{drawing}</div>'
+        f'<div style="display:none">{drawing}</div>{sprite}{drawing.replace("<svg", "<svg id=exhibit class=placeholder")}'
+        f'<div id="around" class="placeholder" style="width:100pt;height:50pt">{drawing}</div>'
+    ))
+    (workdir / "build.js").write_text(build_script("""
+  const { placeholders } = await html2pptx('s.html', pptx, { screenshotPlaceholders: true });
+  console.log(placeholders.map((p) => p.id + ' ' + p.image.slice(0, 9)).join());"""))
+    built = node("build.js", workdir)
+    assert built.returncode == 0, built.stderr
+    assert built.stdout.strip() == "exhibit image/png,around image/png"
 
 
 @needs_node

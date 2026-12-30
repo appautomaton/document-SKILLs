@@ -409,6 +409,15 @@ async function extractSlideData(page) {
       return { options, transform: computed.textTransform };
     };
 
+    // Whether an <svg> puts anything on the page. A hidden one, or one that only holds symbols for others, does not.
+    const showsDrawing = (svg) => {
+      const rect = svg.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0 &&
+        Array.from(svg.querySelectorAll('path, rect, circle, ellipse, line, polyline, polygon, text, image, use, foreignObject'))
+          .some((shape) => !shape.closest('defs, symbol, clipPath, mask, marker, pattern') &&
+            shape.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+    };
+
     const INLINE_TAGS = ['B', 'STRONG', 'I', 'EM', 'U', 'S', 'SPAN', 'SUP', 'SUB', 'A', 'CODE', 'SMALL', 'MARK'];
 
     // Text runs of a text element, one per stretch of uniform formatting.
@@ -497,9 +506,8 @@ async function extractSlideData(page) {
         }
       }
 
-      if (el.tagName.toLowerCase() === 'svg' && !el.parentElement.closest('svg, .placeholder')) {
-        const rect = el.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
+      if (el.tagName.toLowerCase() === 'svg' && !el.closest('.placeholder') && !el.parentElement.closest('svg')) {
+        if (showsDrawing(el)) {
           errors.push(
             'An inline <svg> does not reach PowerPoint. Save it as a file and use <img src="drawing.svg">, ' +
             'or draw it inside a placeholder and capture that with screenshotPlaceholders.'
