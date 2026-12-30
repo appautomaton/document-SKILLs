@@ -1,62 +1,58 @@
 # /// script
 # requires-python = ">=3.12"
-# dependencies = []
+# dependencies = ["pdf2image>=1.17", "Pillow>=10"]
 # ///
-"""Render a document's pages to PNG images, to look at the output as a reader will.
+"""Render Office or PDF pages to WebP. Print one path per rendered page.
 
 Usage:
     uv run render.py <file.docx|.pptx|.xlsx|.pdf> <out_dir> [--pages 2-5] [--dpi 110]
-
-Office files go through LibreOffice to PDF, then poppler's pdftoppm to PNG.
-Prints one image path per line, in page order.
 """
 
 import argparse
-import shutil
-import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+from pdf2image import convert_from_path, pdfinfo_from_path
+from pdf2image.exceptions import PDFPageCountError, PopplerNotInstalledError
+
 sys.path.insert(0, str(Path(__file__).parent))
 import soffice  # noqa: E402
+from preview import page_numbers, save_preview  # noqa: E402
 
 
 def render(src, out_dir, pages=None, dpi=110):
     src, out_dir = Path(src).resolve(), Path(out_dir)
-    if shutil.which("pdftoppm") is None:
-        raise SystemExit("pdftoppm not found. Install poppler: `brew install poppler` "
-                         "or `apt-get install poppler-utils`.")
     out_dir.mkdir(parents=True, exist_ok=True)
+    written = []
     with tempfile.TemporaryDirectory() as tmp:
-        pdf = src
-        if src.suffix.lower() != ".pdf":
-            try:
-                pdf = soffice.convert(src, tmp, "pdf", timeout=180)
-            except soffice.SofficeError as e:
-                raise SystemExit(str(e)) from None
-        for old in out_dir.glob(f"{src.stem}-*.png"):
-            old.unlink()
-        cmd = ["pdftoppm", "-png", "-r", str(dpi)]
-        if pages:
-            first, _, last = pages.partition("-")
-            cmd += ["-f", first, "-l", last or first]
-        result = subprocess.run([*cmd, str(pdf), str(out_dir / src.stem)],
-                                capture_output=True, text=True)
-        if result.returncode != 0:
-            raise SystemExit(f"pdftoppm failed: {result.stderr.strip()}")
-    return sorted(out_dir.glob(f"{src.stem}-*.png"), key=lambda p: int(p.stem.rsplit("-", 1)[1]))
+        pdf = src if src.suffix.lower() == ".pdf" else soffice.convert(src, tmp, "pdf", timeout=180)
+        count = pdfinfo_from_path(pdf)["Pages"]
+        for n in page_numbers(pages, count):
+            # Poppler returns one page in memory. Never sweep a user's directory
+            # for old previews or write a second set of full-size images.
+            path = out_dir / f"{src.stem}-{n:0{len(str(count))}d}.webp"
+            rendered = convert_from_path(pdf, dpi=dpi, first_page=n, last_page=n)
+            if not rendered:
+                raise ValueError(f"Poppler produced no image for page {n}")
+            with rendered[0] as image:
+                save_preview(image, path)
+            written.append(path)
+    return written
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Render document pages to PNG")
+    parser = argparse.ArgumentParser(description="Render document pages to WebP")
     parser.add_argument("file")
     parser.add_argument("out_dir")
     parser.add_argument("--pages", help="page or range, 1-based, e.g. 3 or 2-5")
     parser.add_argument("--dpi", type=int, default=110)
     args = parser.parse_args()
-    for image in render(args.file, args.out_dir, args.pages, args.dpi):
-        print(image)
+    try:
+        for image in render(args.file, args.out_dir, args.pages, args.dpi):
+            print(image)
+    except (soffice.SofficeError, PDFPageCountError, PopplerNotInstalledError, OSError, ValueError) as exc:
+        sys.exit(f"Could not render {args.file}: {exc}")
 
 
 if __name__ == "__main__":

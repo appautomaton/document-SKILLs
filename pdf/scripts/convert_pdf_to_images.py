@@ -2,18 +2,18 @@
 # requires-python = ">=3.12"
 # dependencies = ["pdf2image>=1.17", "pypdf>=6", "Pillow>=10"]
 # ///
-"""Render PDF pages to PNG images, one page at a time, as a viewer displays them.
+"""Render PDF pages to WebP images, one page at a time, as a viewer displays them.
 
 Usage:
     uv run convert_pdf_to_images.py <input.pdf> <output_dir> [--pages 2-5] [--max-dim 1000]
                                     [--fields field_info.json]
 
-Writes page_<n>.png into output_dir (created if missing), scaled so the longer
+Writes page_<n>.webp into output_dir (created if missing), scaled so the longer
 side is --max-dim pixels, and prints each path with its size. The size is what
 fields.json needs as image_width and image_height.
 
 --fields takes the JSON from extract_form_field_info.py and also writes
-page_<n>_fields.png with every fillable field outlined and labelled with its
+page_<n>_fields.webp with every fillable field outlined and labelled with its
 field_id, so fields can be matched to their labels without converting
 coordinates by hand.
 
@@ -31,13 +31,7 @@ from pypdf import PdfReader
 
 sys.path.insert(0, str(Path(__file__).parent))
 from pdf_coords import pdf_box_to_image  # noqa: E402
-
-
-def page_numbers(spec, count):
-    if not spec:
-        return range(1, count + 1)
-    first, _, last = spec.partition("-")
-    return range(int(first), min(int(last or first), count) + 1)
+from preview import page_numbers, save_preview  # noqa: E402
 
 
 def draw_fields(image, page, page_number, fields):
@@ -52,7 +46,12 @@ def draw_fields(image, page, page_number, fields):
         for rect, label in boxes:
             box = pdf_box_to_image(page, rect, image.size)
             draw.rectangle(box, outline="red", width=2)
-            draw.text((box[0] + 2, box[1] - 11), label, fill="red")
+            _, top, right, bottom = draw.textbbox((0, 0), label)
+            x = max(0, min(box[0] + 2, image.width - right))
+            y = box[1] - bottom - 3
+            if y + top < 0:
+                y = box[3] + 3 - top
+            draw.text((x, y), label, fill="red")
     return image
 
 
@@ -64,12 +63,12 @@ def convert(pdf_path, output_dir, pages=None, max_dim=1000, fields_path=None):
     written = 0
     for n in page_numbers(pages, len(reader.pages)):
         image = convert_from_path(pdf_path, first_page=n, last_page=n, size=max_dim, use_cropbox=True)[0]
-        path = output_dir / f"page_{n}.png"
-        image.save(path)
+        path = output_dir / f"page_{n}.webp"
+        save_preview(image, path)
         print(f"page {n}: {path} ({image.width}x{image.height})")
         if fields is not None:
-            marked = output_dir / f"page_{n}_fields.png"
-            draw_fields(image.convert("RGB"), reader.pages[n - 1], n, fields).save(marked)
+            marked = output_dir / f"page_{n}_fields.webp"
+            save_preview(draw_fields(image.convert("RGB"), reader.pages[n - 1], n, fields), marked)
             print(f"page {n} with fields: {marked}")
         written += 1
     print(f"Rendered {written} page(s)")

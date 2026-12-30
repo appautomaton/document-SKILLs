@@ -39,7 +39,8 @@ import pdfplumber
 
 with pdfplumber.open("report.pdf") as pdf:
     page = pdf.pages[0]
-    page.to_image(resolution=150).debug_tablefinder({"vertical_strategy": "text"}).save("debug.png")
+    view = page.to_image(resolution=150).debug_tablefinder({"vertical_strategy": "text"})
+    view.annotated.save("debug.webp", lossless=True)
 ```
 
 Red lines are the detected edges, circles their intersections, and shaded areas the cells found. The usual adjustments are `snap_tolerance` and `join_tolerance` (merge nearly-aligned edges), `intersection_tolerance`, and, for the text strategy, `min_words_vertical` and `min_words_horizontal`.

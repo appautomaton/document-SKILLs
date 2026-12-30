@@ -71,7 +71,7 @@ def make_flat_form(path, rotate=0, offset=None):
 def render(run, pdf, out_dir):
     result = run(f"{SCRIPTS}/convert_pdf_to_images.py", pdf, out_dir)
     assert result.code == 0, result.err
-    return Image.open(Path(out_dir) / "page_1.png").convert("RGB")
+    return Image.open(Path(out_dir) / "page_1.webp").convert("RGB")
 
 
 def pixels(image, box, test):
@@ -169,7 +169,7 @@ def test_repeated_field_lists_and_fills_every_visible_widget(run, repeated_form,
     assert [w["page"] for w in field["widgets"]] == [1, 2]
     assert run(f"{SCRIPTS}/convert_pdf_to_images.py", repeated_form, "pages", "--fields", info).code == 0
     for n in [1, 2]:
-        im = Image.open(tmp_path / f"pages/page_{n}_fields.png").convert("RGB")
+        im = Image.open(tmp_path / f"pages/page_{n}_fields.webp").convert("RGB")
         assert pixels(im, (140, 78, 430, 125), is_red)
     result = fill(run, tmp_path, repeated_form, [{"field_id": "name", "page": 2, "value": "Jane Doe"}])
     assert result.code == 0, result.out + result.err
@@ -243,7 +243,13 @@ def test_flatten_draws_values_and_removes_fields(run, tmp_path, form):
 def test_field_overlay_images(run, tmp_path, form):
     result = run(f"{SCRIPTS}/extract_form_field_info.py", form, tmp_path / "info.json")
     result = run(f"{SCRIPTS}/convert_pdf_to_images.py", form, tmp_path / "pages", "--fields", tmp_path / "info.json")
-    assert result.code == 0 and (tmp_path / "pages" / "page_1_fields.png").exists()
+    assert result.code == 0, result.err
+    with Image.open(tmp_path / "pages/page_1_fields.webp") as im:
+        assert im.format == "WEBP"
+        # A visible gap separates the red label from the box's upper edge.
+        x, y = round(120 * im.width / 612), round((792 - 710) * im.height / 792)
+        assert pixels(im, (x, y - 22, x + 45, y - 3), is_red)
+        assert not pixels(im, (x, y - 2, x + 45, y - 1), is_red)
 
 
 # Converting pages
@@ -258,8 +264,8 @@ def test_convert_creates_missing_dirs_and_renders_only_requested_pages(run, tmp_
     out = tmp_path / "a" / "b"
     result = run(f"{SCRIPTS}/convert_pdf_to_images.py", tmp_path / "long.pdf", out, "--pages", "2-3")
     assert result.code == 0, result.err
-    assert sorted(p.name for p in out.iterdir()) == ["page_2.png", "page_3.png"]
-    assert re.search(r"page 2: .*page_2\.png \(\d+x1000\)", result.out)
+    assert sorted(p.name for p in out.iterdir()) == ["page_2.webp", "page_3.webp"]
+    assert re.search(r"page 2: .*page_2\.webp \(\d+x1000\)", result.out)
 
 
 # Forms without fields
@@ -401,9 +407,10 @@ def test_validation_image(run, tmp_path):
     pdf = make_flat_form(tmp_path / "p.pdf")
     render(run, pdf, tmp_path / "pages")
     fields = write_json(tmp_path / "fields.json", {"form_fields": [field()]})
-    result = run(f"{SCRIPTS}/create_validation_image.py", 1, fields, tmp_path / "pages" / "page_1.png",
-                 tmp_path / "check.png")
+    result = run(f"{SCRIPTS}/create_validation_image.py", 1, fields, tmp_path / "pages" / "page_1.webp",
+                 tmp_path / "check.webp")
     assert result.code == 0 and "2 boxes" in result.out
+    assert Image.open(tmp_path / "check.webp").format == "WEBP"
 
 
 # Hygiene

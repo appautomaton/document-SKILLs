@@ -23,8 +23,8 @@ Skills for creating, reading, and manipulating PDF, PPTX, XLSX, and DOCX files.
 | Package | PyPI name | Used by | Purpose |
 |---------|-----------|---------|---------|
 | pypdf | `pypdf` | pdf | PDF reading/writing, form fields, annotations |
-| pdf2image | `pdf2image` | pdf | PDF page to image conversion (requires poppler) |
-| Pillow | `Pillow` | pdf, pptx | Image processing, drawing, fonts |
+| pdf2image | `pdf2image` | all four | Render pages with Poppler |
+| Pillow | `Pillow` | all four | WebP previews, drawing and fonts |
 | pdfplumber | `pdfplumber` | pdf | Text and table extraction |
 | reportlab | `reportlab` | pdf | PDF creation from scratch |
 | pytesseract | `pytesseract` | pdf | OCR wrapper for Tesseract |
@@ -50,13 +50,13 @@ pdf and xlsx do not use Node packages.
 
 ## System Tools (`brew` or `apt-get`)
 
-On macOS, `brew bundle` at the repo root installs everything below. The Brewfile keeps optional tools commented out and skips uv and node when they are already on the PATH.
+On macOS, `brew bundle` at the repo root installs the required tools. The Brewfile keeps optional tools commented out and skips uv and node when they are already on the PATH.
 
 ### Required
 
 | Package | Install | Provides | Used by |
 |---------|---------|----------|---------|
-| poppler | `brew install poppler` | `pdftoppm`, `pdftotext`, `pdfimages` | pdf, pptx, docx |
+| poppler | `brew install poppler` | `pdftoppm`, `pdftotext`, `pdfimages` | all four |
 | LibreOffice | `brew install --cask libreoffice` | `soffice` | pptx, xlsx, docx |
 | pandoc | `brew install pandoc` | `pandoc` | docx |
 
@@ -75,7 +75,15 @@ Each skill has:
 - `package.json` — Node.js dependencies (docx, pptx only)
 - `ooxml/` — unpack, pack, validate and render tooling for Office XML (docx, pptx only)
 
-Each skill folder is the unit of distribution, so shared code is copied rather than linked. `docx/ooxml/` and `pptx/ooxml/` must stay identical, as must the three copies of `soffice.py` (in both `ooxml/scripts/` and `xlsx/scripts/`). Edit the docx copy, then sync: `rsync -a --delete --exclude __pycache__ docx/ooxml/ pptx/ooxml/ && cp docx/ooxml/scripts/soffice.py xlsx/scripts/`. A test enforces this.
+Each skill folder is the unit of distribution, so shared code is copied rather than linked. `docx/ooxml/` and `pptx/ooxml/` must stay identical, as must the Office copies of `soffice.py` and `render.py`. All four skills share `preview.py`. Edit the docx copy and sync the others. The test suite checks that the copies match.
+
+```bash
+rsync -a --delete --exclude __pycache__ docx/ooxml/ pptx/ooxml/
+cp docx/ooxml/scripts/{soffice,render,preview}.py xlsx/scripts/
+cp docx/ooxml/scripts/preview.py pdf/scripts/
+```
+
+Preview scripts write WebP. They use lossless compression for pages with few shades and quality 95 for continuous tones. This applies to review images only.
 
 LibreOffice always runs through `soffice.py`, which gives every run a private, throwaway profile and a timeout. Never call `soffice` directly from a script: a shared profile collides with any LibreOffice window the user has open.
 

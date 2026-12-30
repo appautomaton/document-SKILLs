@@ -12,8 +12,8 @@ slides, multiple numbered grid files are created automatically.
 The program outputs the names of all files created.
 
 Output:
-- Single grid: {prefix}.jpg (if slides fit in one grid)
-- Multiple grids: {prefix}-1.jpg, {prefix}-2.jpg, etc.
+- Single grid: {prefix}.webp (if slides fit in one grid)
+- Multiple grids: {prefix}-1.webp, {prefix}-2.webp, etc.
 
 Grid limits by column count:
 - 3 cols: max 12 slides per grid (3×4)
@@ -26,18 +26,18 @@ Usage:
 
 Examples:
     uv run thumbnail.py presentation.pptx
-    # Creates: thumbnails.jpg (using default prefix)
+    # Creates: thumbnails.webp (using default prefix)
     # Outputs:
     #   Created 1 grid(s):
-    #     - thumbnails.jpg
+    #     - thumbnails.webp
 
     uv run thumbnail.py large-deck.pptx grid --cols 4
-    # Creates: grid-1.jpg, grid-2.jpg, grid-3.jpg
+    # Creates: grid-1.webp, grid-2.webp, grid-3.webp
     # Outputs:
     #   Created 3 grid(s):
-    #     - grid-1.jpg
-    #     - grid-2.jpg
-    #     - grid-3.jpg
+    #     - grid-1.webp
+    #     - grid-2.webp
+    #     - grid-3.webp
 
     uv run thumbnail.py template.pptx analysis --outline-placeholders
     # Creates thumbnail grids with red outlines around text placeholders
@@ -51,6 +51,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "ooxml" / "scripts"))
 import soffice  # noqa: E402
+from preview import save_preview  # noqa: E402
 from inventory import extract_text_inventory
 from PIL import Image, ImageDraw, ImageFont
 from pptx import Presentation
@@ -60,7 +61,6 @@ THUMBNAIL_WIDTH = 300  # Fixed thumbnail width in pixels
 CONVERSION_DPI = 100  # DPI for PDF to image conversion
 MAX_COLS = 6  # Maximum number of columns
 DEFAULT_COLS = 5  # Default number of columns
-JPEG_QUALITY = 95  # JPEG compression quality
 
 # Grid layout constants
 GRID_PADDING = 20  # Padding between thumbnails
@@ -78,7 +78,7 @@ def main():
         "output_prefix",
         nargs="?",
         default="thumbnails",
-        help="Output prefix for image files (default: thumbnails, will create prefix.jpg or prefix-N.jpg)",
+        help="Output prefix for image files (default: thumbnails, will create prefix.webp or prefix-N.webp)",
     )
     parser.add_argument(
         "--cols",
@@ -104,8 +104,7 @@ def main():
         print(f"Error: Invalid PowerPoint file: {args.input}")
         sys.exit(1)
 
-    # Construct output path (always JPG)
-    output_path = Path(f"{args.output_prefix}.jpg")
+    output_path = Path(f"{args.output_prefix}.webp")
 
     print(f"Processing: {args.input}")
 
@@ -303,7 +302,7 @@ def create_grids(
 
         # Save grid
         grid_filename.parent.mkdir(parents=True, exist_ok=True)
-        grid.save(str(grid_filename), quality=JPEG_QUALITY)
+        save_preview(grid, grid_filename)
         grid_files.append(str(grid_filename))
 
     return grid_files
@@ -414,7 +413,7 @@ def create_grid(
 
                 # Composite the overlay onto the image using alpha blending
                 img = Image.alpha_composite(img, overlay)
-                # Convert back to RGB for JPEG saving
+                # Convert back to RGB before adding the thumbnail to the grid
                 img = img.convert("RGB")
 
             img.thumbnail((width, height), Image.Resampling.LANCZOS)

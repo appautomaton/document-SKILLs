@@ -20,7 +20,7 @@ SKILL = ROOT / "pptx"
 VALIDATE = "pptx/ooxml/scripts/validate.py"
 needs_node = pytest.mark.skipif(
     shutil.which("node") is None or not (SKILL / "node_modules").is_dir(),
-    reason="needs node and `npm install` in pptx/",
+    reason="needs node and `npm ci` in pptx/",
 )
 
 SLIDE_CSS = """
@@ -334,6 +334,13 @@ def test_inventory_places_grouped_shapes_where_they_are(run, tmp_path):
     shape = __import__("json").loads((tmp_path / "inv.json").read_text())["slide-0"]["shape-0"]
     assert (shape["left"], shape["top"], shape["width"]) == (8.0, 5.0, 1.5)
     assert "overflow" not in shape
+
+
+def test_thumbnail_writes_a_webp_grid(run, tmp_path, text_deck):
+    result = run("pptx/scripts/thumbnail.py", text_deck, "grid", "--outline-placeholders")
+    assert result.code == 0, result.err + result.out
+    with Image.open(tmp_path / "grid.webp") as grid:
+        assert grid.format == "WEBP" and grid.width > 0
 
 
 def test_thumbnail_rejects_a_bad_column_count(run, text_deck):

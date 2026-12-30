@@ -4,6 +4,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 from openpyxl import Workbook, load_workbook
+from PIL import Image
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.formula import DataTableFormula
 
@@ -21,6 +22,16 @@ def book(path, cells, names=None):
         wb.defined_names[name] = DefinedName(name, attr_text=target)
     wb.save(path)
     return path
+
+
+def test_preview_a_printed_page_without_saving_the_workbook(run, tmp_path):
+    path = book(tmp_path / "Fees [2027].xlsx", {"A1": "Q1", "B1": 1600, "B2": "=B1*4"})
+    before = path.read_bytes()
+    result = run("xlsx/scripts/render.py", path, "pages", "--pages", "1")
+    assert result.code == 0, result.err
+    with Image.open(tmp_path / result.out.strip()) as im:
+        assert im.format == "WEBP" and im.convert("L").getextrema()[0] < 128
+    assert path.read_bytes() == before
 
 
 def test_clean_workbook_gets_values(run, tmp_path):

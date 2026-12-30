@@ -33,7 +33,7 @@ Each entry gives a `field_id`, a `type` and a 1-based `page`. The `rect` is in P
 uv run <skill>/scripts/convert_pdf_to_images.py form.pdf pages --fields field_info.json
 ```
 
-Each `pages/page_<n>_fields.png` shows every field outlined in red and labelled with its id. Radio options are labelled `id=value`.
+Each `pages/page_<n>_fields.webp` shows every field outlined in red and labelled with its id. Radio options are labelled `id=value`.
 
 **3. Write `field_values.json`**, giving only the fields to fill:
 
@@ -116,7 +116,7 @@ In `entry_text`, `font_size` defaults to 12 and `font_color` to black. For text 
 
 ```bash
 uv run <skill>/scripts/check_bounding_boxes.py fields.json form.pdf
-uv run <skill>/scripts/create_validation_image.py 1 fields.json pages/page_1.png pages/check_1.png
+uv run <skill>/scripts/create_validation_image.py 1 fields.json pages/page_1.webp pages/check_1.webp
 ```
 
 The first reports overlapping boxes and entry boxes too short for their font. The second draws entry boxes in red and label boxes in blue. Look at each validation image:

@@ -235,7 +235,39 @@ def test_render_produces_page_images(run, tmp_path, fixture, request):
     src = request.getfixturevalue(fixture)
     result = run(f"{OOXML}/render.py", src, tmp_path / "pages")
     images = result.out.split()
-    assert result.code == 0 and images and all(i.endswith(".png") for i in images)
+    assert result.code == 0 and images and all(i.endswith(".webp") for i in images)
+    assert all(Image.open(i).format == "WEBP" for i in images)
+
+
+def test_render_leaves_other_images_alone(run, tmp_path, contract):
+    out = tmp_path / "pages"
+    out.mkdir()
+    for name in ("contract-logo.png", "contract-logo.webp", "contract-2.webp"):
+        (out / name).write_bytes(b"keep")
+    result = run(f"{OOXML}/render.py", contract, out, "--pages", "1")
+    assert result.code == 0 and len(result.out.splitlines()) == 1, result.err
+    for name in ("contract-logo.png", "contract-logo.webp", "contract-2.webp"):
+        assert (out / name).read_bytes() == b"keep"
+
+
+def test_webp_preserves_linework_and_compresses_continuous_tones(tmp_path):
+    import importlib.util
+    from conftest import ROOT
+
+    spec = importlib.util.spec_from_file_location("preview", ROOT / OOXML / "preview.py")
+    preview = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(preview)
+    page = Image.new("RGB", (256, 256), "white")
+    page.paste("red", (10, 10, 240, 11))
+    dest = tmp_path / "page.webp"
+    preview.save_preview(page, dest)
+    with Image.open(dest) as loaded:
+        assert loaded.convert("RGB").tobytes() == page.tobytes()
+    gradient = Image.linear_gradient("L").convert("RGB")
+    preview.save_preview(gradient, dest)
+    expected = tmp_path / "q95.webp"
+    gradient.save(expected, quality=95)
+    assert dest.read_bytes() == expected.read_bytes()
 
 
 def test_shared_copies_are_identical():
@@ -246,8 +278,9 @@ def test_shared_copies_are_identical():
                 if p.is_file() and "__pycache__" not in p.parts}
 
     assert files(ROOT / "docx/ooxml") == files(ROOT / "pptx/ooxml"), "docx/ooxml and pptx/ooxml differ"
-    helper = (ROOT / "docx/ooxml/scripts/soffice.py").read_bytes()
-    assert (ROOT / "xlsx/scripts/soffice.py").read_bytes() == helper
+    for script in ("soffice.py", "render.py", "preview.py"):
+        assert (ROOT / "xlsx/scripts" / script).read_bytes() == (ROOT / OOXML / script).read_bytes()
+    assert (ROOT / "pdf/scripts/preview.py").read_bytes() == (ROOT / OOXML / "preview.py").read_bytes()
 
 
 def test_inserting_inside_another_authors_insertion_passes(run, tmp_path, reviewed):
