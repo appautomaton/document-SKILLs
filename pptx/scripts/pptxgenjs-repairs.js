@@ -85,8 +85,8 @@ async function repairPictures(zip, write, remove) {
       dropped.add(resolve(part.name, r.target));
       return false;
     });
-    // An SVG given as data for a background is named .png.
-    for (const r of kept.filter(r => r.svg && !/\.svg$/i.test(r.target))) {
+    // An SVG given as data for a background is named .png. PptxGenJS declares the type for .svg in small letters only.
+    for (const r of kept.filter(r => r.svg && !/\.svg$/.test(r.target))) {
       const name = r.target.replace(/\.\w*$/, '') + '.svg';
       renamed.set(resolve(part.name, r.target), resolve(part.name, name));
       r.target = name;
@@ -180,6 +180,75 @@ async function repairChartData(zip, write) {
   }
 }
 
+// ── XML that breaks the schema ───────────────────────────────────────────────
+
+/**
+ * A paragraph states its properties once, at the start. PptxGenJS repeats them before every run.
+ * It also writes a bullet size of 100%, the default, in a form that the schema rejects.
+ */
+function repairParagraphs(xml) {
+  return xml.replace(/<a:buSzPct val="100000"\/>/g, '').replace(/<a:p>([\s\S]*?)<\/a:p>/g, (paragraph, body) => {
+    const properties = body.match(/<a:pPr\b[^>]*?(?:\/>|>[\s\S]*?<\/a:pPr>)/g);
+    if (!properties || (properties.length === 1 && body.startsWith(properties[0]))) return paragraph;
+    return `<a:p>${properties[0]}${properties.reduce((rest, p) => rest.replace(p, ''), body)}</a:p>`;
+  });
+}
+
+/**
+ * Charts: a 2-D chart has two axes, and PptxGenJS names a third. A line chart has to state its grouping. Only bars
+ * and bubbles have an inverted fill. Markers and single point colors come before the labels. A value axis has
+ * no settings of a category axis.
+ */
+function repairChart(xml) {
+  return xml.replace(/<c:(barChart|lineChart|areaChart|radarChart|scatterChart|bubbleChart)>([\s\S]*?)<\/c:\1>/g, (_, type, body) => {
+    let axes = 0;
+    body = body.replace(/<c:axId val="\d+"\/>/g, axis => ++axes <= 2 ? axis : '');
+    if (type === 'lineChart' && !body.includes('<c:grouping ')) body = '<c:grouping val="standard"/>' + body;
+    if (type !== 'barChart' && type !== 'bubbleChart') body = body.replace(/\s*<c:invertIfNegative [^>]*\/>/g, '');
+    body = body.replace(/<c:ser>[\s\S]*?<\/c:ser>/g, series => {
+      const labels = series.match(/<c:dLbls>[\s\S]*?<\/c:dLbls>/)?.[0];
+      const early = labels && series.match(/<c:(marker|dPt)>[\s\S]*?<\/c:\1>/g);
+      if (!early) return series;
+      return early.reduce((rest, part) => rest.replace(part, ''), series).replace(labels, () => early.join('') + labels);
+    });
+    return `<c:${type}>${body}</c:${type}>`;
+  }).replace(/<c:valAx>[\s\S]*?<\/c:valAx>/g, axis => axis.replace(/\s*<c:(?:auto|lblAlgn|lblOffset|noMultiLvlLbl|tickLblSkip|tickMarkSkip) val="[^"]*"\/>/g, ''));
+}
+
+/**
+ * The list of notes masters stands before the list of slides. Every master has a theme of its own. PptxGenJS gives
+ * the notes master the theme of the slide master, and PowerPoint then repairs the file when it opens.
+ */
+async function repairMasters(zip, write) {
+  const name = 'ppt/presentation.xml', xml = await zip.file(name).async('string');
+  const ordered = xml.replace(/(<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>)(\s*)(<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>)/, '$3$2$1');
+  if (ordered !== xml) write(name, ordered);
+
+  const notes = zip.file('ppt/notesMasters/_rels/notesMaster1.xml.rels'), slides = zip.file('ppt/slideMasters/_rels/slideMaster1.xml.rels');
+  if (!notes || !slides) return;
+  const rels = await notes.async('string'), [link, theme] = rels.match(/Target="\.\.\/theme\/(theme\d+\.xml)"/) || [];
+  if (!link || !(await slides.async('string')).includes(link)) return;
+  let n = 2;
+  while (zip.file(`ppt/theme/theme${n}.xml`)) n++;
+  write(`ppt/theme/theme${n}.xml`, await zip.file(`ppt/theme/${theme}`).async('nodebuffer'));
+  write(notes.name, rels.replace(link, link.replace(theme, `theme${n}.xml`)));
+  write('[Content_Types].xml', (await zip.file('[Content_Types].xml').async('string')).replace('</Types>',
+    `<Override PartName="/ppt/theme/theme${n}.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>`));
+}
+
+async function repairSchema(zip, write) {
+  for (const [parts, repair] of [
+    [/^ppt\/(?:slides|slideLayouts|slideMasters|notesSlides|notesMasters)\/[^/]+\.xml$/, repairParagraphs],
+    [/^ppt\/charts\/chart\d+\.xml$/, repairChart],
+  ]) {
+    for (const part of zip.file(parts)) {
+      const xml = await part.async('string'), next = repair(xml);
+      if (next !== xml) write(part.name, next);
+    }
+  }
+  await repairMasters(zip, write);
+}
+
 /**
  * Repair an opened export. Returns whether anything changed, so that a caller can keep the original bytes.
  * @param {JSZip} zip
@@ -190,6 +259,7 @@ async function repairExport(zip) {
   const remove = name => { zip.remove(name); changed = true; };
   await repairPictures(zip, write, remove);
   await repairChartData(zip, write);
+  await repairSchema(zip, write);
   return changed;
 }
 

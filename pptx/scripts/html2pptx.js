@@ -83,62 +83,8 @@ async function close() {
 }
 
 // ---------------------------------------------------------------------------
-// Output repair. PptxGenJS writes a few constructs the OOXML schema rejects;
-// each fix below rewrites one of them into its valid equivalent when the
+// Output repair. pptxgenjs-repairs.js corrects the mistakes of PptxGenJS when the
 // presentation is written, so every deck html2pptx touches comes out valid.
-
-const PARAGRAPH = /<a:p>([\s\S]*?)<\/a:p>/g;
-const PARA_PROPS = /<a:pPr\b[^>]*?\/>|<a:pPr\b[^>]*>[\s\S]*?<\/a:pPr>/g;
-
-/**
- * PptxGenJS writes an <a:pPr> before every text run, so a paragraph with mixed
- * formatting gets several; the schema allows one, first. Paragraph properties
- * are identical on every run html2pptx emits, so the first is kept. The
- * bullet size of 100% it adds is the default, and its integer form fails the
- * schema, so it is dropped.
- */
-function fixParagraphProperties(xml) {
-  return xml.replace(/<a:buSzPct val="100000"\/>/g, '').replace(PARAGRAPH, (whole, body) => {
-    const props = body.match(PARA_PROPS);
-    if (!props || (props.length === 1 && body.startsWith(props[0]))) return whole;
-    return `<a:p>${props[0]}${body.replace(PARA_PROPS, '')}</a:p>`;
-  });
-}
-
-/** <p:notesMasterIdLst> belongs straight after <p:sldMasterIdLst>; PptxGenJS puts it last. */
-function fixPresentationOrder(xml) {
-  const match = xml.match(/<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>/);
-  if (!match) return xml;
-  return xml.replace(match[0], '').replace('</p:sldMasterIdLst>', `</p:sldMasterIdLst>${match[0]}`);
-}
-
-/**
- * Chart XML: 2-D charts take exactly two axis ids (PptxGenJS adds a third);
- * a line chart's <c:grouping> is required; only bar and bubble series carry
- * <c:invertIfNegative>; a series' <c:marker> and per-point colours (<c:dPt>)
- * precede its data labels; and value axes, which scatter charts use for X,
- * have none of the category-axis settings PptxGenJS writes into them.
- */
-function beforeLabels(series) {
-  const moved = series.match(/<c:marker>[\s\S]*?<\/c:marker>|<c:dPt>[\s\S]*?<\/c:dPt>/g);
-  if (!moved || !series.includes('<c:dLbls>')) return series;
-  const rest = moved.reduce((xml, part) => xml.replace(part, ''), series);
-  return rest.replace('<c:dLbls>', moved.join('') + '<c:dLbls>');
-}
-
-function fixChart(xml) {
-  return xml
-    .replace(/<c:(barChart|lineChart|areaChart|radarChart|scatterChart)>([\s\S]*?)<\/c:\1>/g, (whole, type, body) => {
-      let count = 0;
-      body = body.replace(/<c:axId val="\d+"\/>/g, (axis) => (++count > 2 ? '' : axis));
-      if (type !== 'barChart') body = body.replace(/\s*<c:invertIfNegative val="\d"\/>/g, '');
-      if (type === 'lineChart' && !/^\s*<c:grouping/.test(body)) body = `<c:grouping val="standard"/>${body}`;
-      body = body.replace(/<c:ser>[\s\S]*?<\/c:ser>/g, beforeLabels);
-      return `<c:${type}>${body}</c:${type}>`;
-    })
-    .replace(/<c:valAx>[\s\S]*?<\/c:valAx>/g, (axis) =>
-      axis.replace(/\s*<c:(auto|lblAlgn|lblOffset|noMultiLvlLbl|tickLblSkip|tickMarkSkip) val="[^"]*"\/>/g, ''));
-}
 
 /** Relationship targets relative to their source part, as Office writes them. */
 function fixAbsoluteTargets(xml, name) {
@@ -150,46 +96,13 @@ function fixAbsoluteTargets(xml, name) {
   });
 }
 
-const FIXES = [
-  [/^ppt\/(slides|slideLayouts|slideMasters|notesSlides|notesMasters)\/[^/]+\.xml$/, fixParagraphProperties],
-  [/^ppt\/presentation\.xml$/, fixPresentationOrder],
-  [/^ppt\/charts\/[^/]+\.xml$/, fixChart],
-  [/\.rels$/, fixAbsoluteTargets]
-];
-
-/**
- * Every master owns its theme. PptxGenJS points the notes master at the slide
- * master's theme, which PowerPoint repairs on open once fixPresentationOrder
- * puts <p:notesMasterIdLst> where it reads it. The notes master gets a copy.
- */
-async function ownNotesTheme(zip) {
-  const relsName = 'ppt/notesMasters/_rels/notesMaster1.xml.rels';
-  const rels = zip.file(relsName) && await zip.file(relsName).async('string');
-  const shared = rels && rels.match(/Target="\.\.\/theme\/(theme\d+\.xml)"/);
-  if (!shared) return;
-  const themes = Object.keys(zip.files).filter((name) => /^ppt\/theme\/theme\d+\.xml$/.test(name));
-  const own = `theme${themes.length + 1}.xml`;
-  zip.file(`ppt/theme/${own}`, await zip.file(`ppt/theme/${shared[1]}`).async('string'));
-  zip.file(relsName, rels.replace(`../theme/${shared[1]}`, `../theme/${own}`));
-  const types = await zip.file('[Content_Types].xml').async('string');
-  zip.file('[Content_Types].xml', types.replace('</Types>',
-    `<Override PartName="/ppt/theme/${own}" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>`));
-}
-
 function ensureValidOutput(pres) {
   if (pres.__html2pptxPatched || typeof pres.exportPresentation !== 'function') return;
   const exportPresentation = pres.exportPresentation;
   pres.exportPresentation = async (props = {}) => {
     const zip = await JSZip.loadAsync(await exportPresentation({ ...props, outputType: 'nodebuffer' }));
     await repairExport(zip);
-    for (const name of Object.keys(zip.files)) {
-      const fixes = FIXES.filter(([pattern]) => pattern.test(name)).map(([, fix]) => fix);
-      if (!fixes.length || zip.files[name].dir) continue;
-      const xml = await zip.file(name).async('string');
-      const fixed = fixes.reduce((text, fix) => fix(text, name), xml);
-      if (fixed !== xml) zip.file(name, fixed);
-    }
-    await ownNotesTheme(zip);
+    for (const file of zip.file(/\.rels$/)) zip.file(file.name, fixAbsoluteTargets(await file.async('string'), file.name));
     const type = !props.outputType || props.outputType === 'STREAM' ? 'nodebuffer' : props.outputType;
     return zip.generateAsync({ type, compression: props.compression ? 'DEFLATE' : 'STORE' });
   };

@@ -213,8 +213,9 @@ def test_svg_pictures_stay_vector(run, workdir):
     assert run("pptx/ooxml/scripts/render.py", workdir / "twice.pptx", workdir / "pages", cwd=workdir).code == 0
     for page in (workdir / "pages").iterdir():
         with Image.open(page) as image:
-            pixels = list(image.convert("RGB").resize((160, 90)).getdata())
-        assert sum(b > r + 40 for r, _, b in pixels) > 2000, "the drawings are missing from the page"
+            pixels = image.convert("RGB").resize((160, 90)).tobytes()
+        blue = sum(b > r + 40 for r, b in zip(pixels[::3], pixels[2::3]))
+        assert blue > 2000, "the drawings are missing from the page"
 
 
 @needs_node

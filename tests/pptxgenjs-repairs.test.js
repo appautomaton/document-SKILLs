@@ -57,6 +57,10 @@ function build(dir) {
   chart(data, charts.BAR, [{ name: 'T', labels: groups, values }, { name: 'U', labels: groups, values: [0, 1, null, 2] }]);
   const years = [['A & B', 'June', 'March', 'June'], ['N', '', 'S', ''], ['Year 1', '', '', 'Year 2']];
   chart(data, charts.BAR, [{ name: 'Y & Z', labels: years, values: [1, 0, null, -2.15] }, { name: 'V', labels: years, values: [0, 1e-9, null, 2] }]);
+  // 5: text and charts whose XML breaks the schema
+  const text = pptx.addSlide();
+  text.addText([{ text: 'bold ', options: { bold: true, bullet: true } }, { text: 'plain', options: { bullet: true } }], box(1));
+  chart(text, charts.RADAR, [{ name: 'A', labels, values }], { showValue: true });
   return pptx.write({ outputType: 'nodebuffer' });
 }
 
@@ -96,9 +100,19 @@ async function facts(zip) {
     sheets[name.match(/\d+/)[0]].cache = await text(name);
     sheets[name.match(/\d+/)[0]].table = /tables?\b/.test(Object.keys(book.files).join() + await book.file('[Content_Types].xml').async('string') + await book.file('xl/worksheets/_rels/sheet1.xml.rels').async('string'));
   }
+  const blocks = Object.values(sheets).flatMap(s => s.cache.match(/<c:(\w+Chart)>[\s\S]*?<\/c:\1>/g)), cartesian = blocks.filter(b => !b.startsWith('<c:pie')), all = Object.values(sheets).map(s => s.cache).join('');
+  const themes = await Promise.all(['notes', 'slide'].map(async m => (await text(`ppt/${m}Masters/_rels/${m}Master1.xml.rels`)).match(/theme\d+\.xml/)[0]));
+  const slideText = (await Promise.all(zip.file(/^ppt\/(?:slides|notesSlides)\/[^/]+\.xml$/).map(f => f.async('string')))).join('');
+  const schema = {
+    paragraphs: slideText.split('</a:p>').every(p => p.split('<a:pPr').length < 3) && !slideText.includes('<a:buSzPct val="100000"/>'),
+    masters: /<p:notesMasterIdLst>[\s\S]*<p:sldIdLst>/.test(await text('ppt/presentation.xml')), themes: themes[0] !== themes[1] && !!zip.file('ppt/theme/' + themes[0]),
+    axes: cartesian.every(b => b.split('<c:axId').length === 3), grouping: blocks.filter(b => b.startsWith('<c:line')).every(b => b.includes('<c:grouping')),
+    inverted: !blocks.some(b => !/^<c:(bar|bubble)/.test(b) && b.includes('<c:invertIfNegative')), values: !/<c:valAx>(?:(?!<\/c:valAx>)[\s\S])*<c:(?:auto|lblAlgn|noMultiLvlLbl) /.test(all),
+    order: !(all.match(/<c:ser>[\s\S]*?<\/c:ser>/g) || []).some(x => /<c:dLbls>[\s\S]*<c:(?:marker|dPt)>/.test(x)),
+  };
   const media = Object.keys(zip.files).filter(n => /^ppt\/media\/./.test(n)), used = new Set();
   for (const { name } of zip.file(/\.rels$/)) for (const [, m] of (await text(name)).matchAll(/media\/([^"]+)/g)) used.add('ppt/media/' + m);
-  return { slides, sheets, spare: media.filter(n => !used.has(n)), missing: [...used].filter(n => !zip.file(n)) };
+  return { schema, slides, sheets, spare: media.filter(n => !used.has(n)), missing: [...used].filter(n => !zip.file(n)) };
 }
 
 const svgOnly = { raster: '', vector: 'svg', link: '' }, pngOnly = { raster: 'png', vector: '', link: '' };
@@ -121,6 +135,14 @@ const EXPECTED = [
   ['grouped categories stand in their own columns', f => [f.sheets[8], f.sheets[8].size], [['A: B: C:T D:U', 'A:G &amp; H B:m C:4 D:0', 'B:n C:0 D:1', 'A:H B:m &amp; o C: D:', 'B:n C:-7 D:2'], 'A1:D5']],
   ['three levels of categories, with the series names over their numbers', f => [f.sheets[9], f.sheets[9].size],
     [['A: B: C: D:Y &amp; Z E:V', 'A:Year 1 B:N C:A &amp; B D:1 E:0', 'C:June D:0 E:1e-9', 'B:S C:March D: E:', 'A:Year 2 C:June D:-2.15 E:2'], 'A1:E5']],
+  ['a paragraph states its properties once', f => f.schema.paragraphs, true],
+  ['the notes master stands before the slides', f => f.schema.masters, true],
+  ['the notes master has its own theme', f => f.schema.themes, true],
+  ['a 2-D chart has two axes', f => f.schema.axes, true],
+  ['a line chart states its grouping', f => f.schema.grouping, true],
+  ['only bars and bubbles have an inverted fill', f => f.schema.inverted, true],
+  ['a value axis has no settings of a category axis', f => f.schema.values, true],
+  ['markers and point colors come before labels', f => f.schema.order, true],
 ];
 // True before and after.
 const KEPT = [

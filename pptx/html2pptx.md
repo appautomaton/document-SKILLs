@@ -87,7 +87,7 @@ PptxGenJS makes some mistakes in the files it writes. Some XML breaks the schema
 
 **Colours** are hex without `#`: `'C0392B'`. A `#` corrupts the file.
 
-**Charts.** Use `null` for a missing value. `BAR` (with `barDir: 'bar'` for horizontal and `barGrouping: 'stacked'`), `BAR3D`, `LINE`, `AREA`, `PIE`, `DOUGHNUT`, `SCATTER` and `RADAR` all produce valid files. Useful options:
+**Charts.** Use `null` for a missing value and `0` for a real zero. `BAR` (with `barDir: 'bar'` for horizontal and `barGrouping: 'stacked'`), `BAR3D`, `LINE`, `AREA`, `PIE`, `DOUGHNUT`, `SCATTER` and `RADAR` all produce valid files. Useful options:
 
 - `chartColors: ['C0392B', 'B0B0B0']`
 - `showValue`, `dataLabelPosition: 'outEnd'`
