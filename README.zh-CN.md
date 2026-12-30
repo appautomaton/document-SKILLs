@@ -6,9 +6,9 @@
 
 ![合同里的 7,900 改成了 8,400，工作表、幻灯片和 PDF 表单上也能看到同一个金额](.github/assets/documents.svg)
 
-四个季度的费用加起来是 **8,400**，合同草稿上却还写着 **7,900**。
+## 你可以让 Agent 做什么
 
-| 技能 | 可以这样跟 Agent 说 |
+| 技能 | 指令示例 |
 |---|---|
 | [Word](docx/SKILL.md#redlining-workflow) | “用修订模式把第 4.2 条里的 7,900 改成 8,400，保留原来的批注。” |
 | [Excel](xlsx/SKILL.md#checking-the-output) | “帮我看看 B1 到 B4 加起来跟 B5 对不对得上。先别改文件。” |

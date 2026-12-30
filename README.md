@@ -6,9 +6,9 @@ Use Claude Code or Codex to read, create and edit Word documents, Excel workbook
 
 ![A correction from 7,900 to 8,400 in a contract, with the same total in a worksheet, a slide and a PDF form](.github/assets/documents.svg)
 
-The quarterly fees add up to **8,400**, but the draft contract still says **7,900**.
+## What you can ask your agent to do
 
-| Skill | What to ask your agent |
+| Skill | Example request |
 |---|---|
 | [Word](docx/SKILL.md#redlining-workflow) | “Change 7,900 to 8,400 in section 4.2. Track the change and keep the comments.” |
 | [Excel](xlsx/SKILL.md#checking-the-output) | “Does B5 match the sum of B1 through B4? Check without saving the workbook.” |
