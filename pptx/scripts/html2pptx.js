@@ -479,9 +479,12 @@ async function extractSlideData(page) {
         "then use background-image: url('gradient.png')"
       );
     }
-    const urlMatch = bgImage && bgImage !== 'none' && bgImage.match(/url\(["']?([^"')]+)["']?\)/);
+    // The browser gives the address in double quotes and escapes only what would end them, so it can hold ( ) and '.
+    const urlMatch = bgImage && bgImage.match(/url\("((?:[^"\\]|\\[\s\S])+)"\)/);
+    const unescapeCss = (text) => text.replace(/\\(?:([\da-f]{1,6})\s?|([\s\S]))/gi, (_, code, char) =>
+      code ? String.fromCodePoint(parseInt(code, 16)) : char);
     const background = urlMatch
-      ? { type: 'image', path: urlMatch[1] }
+      ? { type: 'image', path: unescapeCss(urlMatch[1]) }
       : { type: 'color', value: rgbToHex(bodyStyle.backgroundColor) };
 
     const elements = [];

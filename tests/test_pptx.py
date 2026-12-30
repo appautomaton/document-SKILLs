@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import zipfile
+from urllib.parse import quote
 
 import pytest
 from PIL import Image
@@ -216,6 +217,27 @@ def test_svg_pictures_stay_vector(run, workdir):
             pixels = image.convert("RGB").resize((160, 90)).tobytes()
         blue = sum(b > r + 40 for r, b in zip(pixels[::3], pixels[2::3]))
         assert blue > 2000, "the drawings are missing from the page"
+
+
+@needs_node
+def test_a_background_keeps_its_whole_address(workdir):
+    drawing = SVG.replace("<path", "<path transform='translate(1 4)'")
+    data = "data:image/svg+xml," + quote(drawing, safe="()'!*~")
+    (workdir / "Exhibit (2)'s.svg").write_text(drawing)
+    quoted = drawing.replace("'", '"').replace('"', '\\"').replace("#", "%23")
+    addresses = [f'"{data}"', '"Exhibit (2)\'s.svg"', r"Exhibit\ \(2\)\'s.svg", f'"data:image/svg+xml;utf8,{quoted}"']
+    for i, address in enumerate(addresses):
+        (workdir / f"s{i}.html").write_text(slide_html("<h1>Title</h1>", css=SLIDE_CSS + f"body {{ background-image: url({address}); }}"))
+    (workdir / "build.js").write_text(build_script(f"""
+  for (let i = 0; i < {len(addresses)}; i++) await html2pptx(`s${{i}}.html`, pptx);
+  await pptx.writeFile({{ fileName: 'deck.pptx' }});"""))
+    built = node("build.js", workdir)
+    assert built.returncode == 0, built.stderr
+    with zipfile.ZipFile(workdir / "deck.pptx") as deck:
+        media = sorted(n for n in deck.namelist() if n.endswith(".svg"))
+        assert len(media) == len(addresses)
+        for name in media:
+            assert deck.read(name).decode().replace("'", '"') == drawing.replace("'", '"'), name
 
 
 @needs_node
