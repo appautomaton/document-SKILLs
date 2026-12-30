@@ -1,5 +1,6 @@
 """The pptx skill: html2pptx and the template scripts, run the way SKILL.md says."""
 
+import base64
 import json
 import os
 import re
@@ -156,6 +157,76 @@ def test_pptxgenjs_charts_and_mixed_runs_come_out_valid(run, workdir):
     assert built.returncode == 0, built.stderr
     result = run(VALIDATE, workdir / "charts.pptx", cwd=workdir)
     assert result.code == 0, result.out
+
+
+@needs_node
+def test_faults_of_pptxgenjs_are_repaired():
+    test = ROOT / "tests" / "pptxgenjs-repairs.test.js"
+    result = subprocess.run(["node", test, SKILL / "scripts"], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("ours, theirs", [
+    ("pptx/scripts/pptxgenjs-repairs.js", "deck-design-ppt/masters/pptxgenjs-repairs.js"),
+    ("tests/pptxgenjs-repairs.test.js", "pptxgenjs-repairs.test.js"),
+])
+def test_repairs_match_the_presentation_copy(ours, theirs):
+    copy = ROOT.parent / "presentation" / theirs
+    if not copy.is_file():
+        pytest.skip("the presentation repository is not next to this one")
+    assert copy.read_bytes() == (ROOT / ours).read_bytes(), f"copy {ours} to {copy}"
+
+
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><path d="M0 20C10 0 30 0 40 20" fill="#123A63"/></svg>'
+
+
+@needs_node
+def test_svg_pictures_stay_vector(run, workdir):
+    (workdir / "a drawing.svg").write_text(SVG)
+    (workdir / "bg.svg").write_text(SVG)
+    encoded = SVG.replace("<", "%3C").replace(">", "%3E").replace("#", "%23").replace('"', "'")
+    size = 'style="width:100pt;height:50pt"'
+    (workdir / "s.html").write_text(slide_html(
+        "<h1>Drawings</h1><div style=\"display:flex\">"
+        f'<img src="a drawing.svg" {size}>'
+        f'<img src="data:image/svg+xml;base64,{base64.b64encode(SVG.encode()).decode()}" {size}>'
+        f'<img src="data:image/svg+xml,{encoded}" {size}>'
+        f'<img src="data:image/svg+xml;utf8,{encoded}" {size}></div>',
+        css=SLIDE_CSS + "body { background: url('bg.svg'); }",
+    ))
+    (workdir / "build.js").write_text(build_script("""
+  await html2pptx('s.html', pptx);
+  await pptx.writeFile({ fileName: 'deck.pptx' });"""))
+    built = node("build.js", workdir)
+    assert built.returncode == 0, built.stderr
+    deck = workdir / "deck.pptx"
+    assert run(VALIDATE, deck, cwd=workdir).code == 0
+    media = [n for n in zipfile.ZipFile(deck).namelist() if n.startswith("ppt/media/") and not n.endswith("/")]
+    assert len(media) == 5 and all(n.endswith(".svg") for n in media)
+    slide = part(deck, "ppt/slides/slide1.xml")
+    assert slide.count("<asvg:svgBlip") == 5 and "<a:blip r:embed" not in slide
+
+    # The other scripts of the skill accept a deck that has no PNG beside its SVGs.
+    assert run("pptx/scripts/rearrange.py", deck, workdir / "twice.pptx", "0,0", cwd=workdir).code == 0
+    assert run(VALIDATE, workdir / "twice.pptx", cwd=workdir).code == 0
+    assert run("pptx/scripts/inventory.py", deck, workdir / "text.json", cwd=workdir).code == 0
+    assert run("pptx/ooxml/scripts/render.py", workdir / "twice.pptx", workdir / "pages", cwd=workdir).code == 0
+    for page in (workdir / "pages").iterdir():
+        with Image.open(page) as image:
+            pixels = list(image.convert("RGB").resize((160, 90)).getdata())
+        assert sum(b > r + 40 for r, _, b in pixels) > 2000, "the drawings are missing from the page"
+
+
+@needs_node
+def test_inline_svg_is_reported(workdir):
+    (workdir / "bad.html").write_text(slide_html(
+        f"<h1>Chart</h1>{SVG.replace('<svg', '<svg width=100 height=50')}"
+        '<svg width="0" height="0"><defs></defs></svg>'
+    ))
+    (workdir / "build.js").write_text(build_script("  await html2pptx('bad.html', pptx);"))
+    built = node("build.js", workdir)
+    assert built.returncode == 1
+    assert built.stderr.count("inline <svg>") == 1 and "<img" in built.stderr
 
 
 @needs_node

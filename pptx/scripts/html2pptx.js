@@ -25,6 +25,7 @@ const path = require('path');
 const { pathToFileURL, fileURLToPath } = require('url');
 const { chromium } = require('playwright-core');
 const JSZip = require('jszip');
+const { repairExport } = require('./pptxgenjs-repairs');
 
 const PT_PER_PX = 0.75;
 const PX_PER_IN = 96;
@@ -180,6 +181,7 @@ function ensureValidOutput(pres) {
   const exportPresentation = pres.exportPresentation;
   pres.exportPresentation = async (props = {}) => {
     const zip = await JSZip.loadAsync(await exportPresentation({ ...props, outputType: 'nodebuffer' }));
+    await repairExport(zip);
     for (const name of Object.keys(zip.files)) {
       const fixes = FIXES.filter(([pattern]) => pattern.test(name)).map(([, fix]) => fix);
       if (!fixes.length || zip.files[name].dir) continue;
@@ -272,8 +274,14 @@ function validateTextBoxPosition(slideData, body) {
 /** A local file path for a file:// URL, the data for a data: URL, or the URL itself. */
 function imageSource(url) {
   if (url.startsWith('file:')) return { path: fileURLToPath(url) };
-  if (url.startsWith('data:')) return { data: url.slice('data:'.length) };
-  return { path: url };
+  if (!url.startsWith('data:')) return { path: url };
+  const [, type, base64, data] = url.match(/^data:([^,]*?)(;base64)?,([\s\S]*)$/i);
+  if (base64) return { data: url.slice('data:'.length) };
+  // An SVG is often given as plain or percent-encoded text, which PptxGenJS leaves out.
+  const text = data.replace(/(?:%[\da-f]{2})+/gi, (code) => {
+    try { return decodeURIComponent(code); } catch { return code; }
+  });
+  return { data: `${type.split(';')[0]};base64,${Buffer.from(text).toString('base64')}` };
 }
 
 function addBackground(slideData, targetSlide) {
@@ -574,6 +582,17 @@ async function extractSlideData(page) {
           processed.add(el);
           return;
         }
+      }
+
+      if (el.tagName.toLowerCase() === 'svg' && !el.parentElement.closest('svg, .placeholder')) {
+        const rect = el.getBoundingClientRect();
+        if (rect.width > 0 && rect.height > 0) {
+          errors.push(
+            'An inline <svg> does not reach PowerPoint. Save it as a file and use <img src="drawing.svg">, ' +
+            'or draw it inside a placeholder and capture that with screenshotPlaceholders.'
+          );
+        }
+        return;
       }
 
       if (textTags.includes(el.tagName)) {

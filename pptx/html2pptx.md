@@ -25,10 +25,10 @@ Give the body `margin: 0`. `display: flex` on it stops margin collapse from hidi
 | `<p>`, `<h1>`–`<h6>` | A text box. Inside it, `<b>`/`<strong>`, `<i>`/`<em>`, `<u>`, `<s>`, `<sup>`, `<sub>` and `<span>` keep their weight, style, colour, size, font and letter-spacing, and `<br>` breaks the line within the paragraph. |
 | `<ul>`, `<ol>`, nested to any depth | One text box of bulleted or numbered paragraphs. `<ol>` honours `start` and `list-style-type` (decimal, lower/upper-alpha, lower/upper-roman). |
 | `<div>` with a background or border | A shape. `border-radius` gives rounded corners, `box-shadow` an outer shadow, and a one-sided border becomes a line. |
-| `<img>` | A picture. Paths are relative to the HTML file, and `data:` URLs work. |
+| `<img>` | A picture. Paths are relative to the HTML file, and `data:` URLs work. An SVG stays a vector picture. |
 | `class="placeholder"` | Nothing is drawn. Its position is returned for a chart or table. Give it an `id`. |
 
-Text outside `<p>`, `<h1>`–`<h6>`, `<ul>` and `<ol>` does not reach PowerPoint. CSS gradients and SVG don't convert either: rasterize them to PNG first (see below). Fonts follow the policy in `design.md`.
+Text outside `<p>`, `<h1>`–`<h6>`, `<ul>` and `<ol>` does not reach PowerPoint. CSS gradients don't convert either: rasterize them to PNG first (see below). Fonts follow the policy in `design.md`.
 
 ### What html2pptx rejects
 
@@ -40,6 +40,7 @@ It collects every problem on a slide and throws them together, prefixed with the
 - A background, border or shadow on a text element: put it on a wrapping `<div>`.
 - `background-image` on a `<div>`: use an `<img>`.
 - CSS gradients.
+- An inline `<svg>`: save it as a file and use `<img src="drawing.svg">`, or draw it in a placeholder and capture it.
 - Margins on inline elements (`<span>`, `<b>`, …), which PowerPoint runs can't hold.
 - A paragraph starting with a typed bullet character: use `<ul>`/`<ol>`.
 - A placeholder with zero width or height.
@@ -80,13 +81,13 @@ main().catch((e) => { console.error(e.message); process.exit(1); });
 
 One browser serves every call and closes after a second idle. `html2pptx.close()` closes it at once.
 
-PptxGenJS on its own writes some XML that PowerPoint tolerates but the schema rejects: repeated paragraph properties, a misordered presentation part, and chart XML for line, area, scatter and radar charts. Once html2pptx has seen a presentation, it repairs all of that as the file is written, including anything you added directly with PptxGenJS.
+PptxGenJS makes some mistakes in the files it writes. Some XML breaks the schema, a zero in a chart is missing under Edit Data, and an SVG gets a picture of a broken file beside it. Once html2pptx has seen a presentation, it repairs all of that as the file is written, including anything you added directly with PptxGenJS. A deck built without html2pptx is not repaired.
 
 ## PptxGenJS: the parts you'll use
 
 **Colours** are hex without `#`: `'C0392B'`. A `#` corrupts the file.
 
-**Charts.** `BAR` (with `barDir: 'bar'` for horizontal and `barGrouping: 'stacked'`), `BAR3D`, `LINE`, `AREA`, `PIE`, `DOUGHNUT`, `SCATTER` and `RADAR` all produce valid files. Useful options:
+**Charts.** Use `null` for a missing value. `BAR` (with `barDir: 'bar'` for horizontal and `barGrouping: 'stacked'`), `BAR3D`, `LINE`, `AREA`, `PIE`, `DOUGHNUT`, `SCATTER` and `RADAR` all produce valid files. Useful options:
 
 - `chartColors: ['C0392B', 'B0B0B0']`
 - `showValue`, `dataLabelPosition: 'outEnd'`
@@ -120,13 +121,19 @@ slide.addTable([
 
 `colspan` and `rowspan` go in a cell's options; `autoPage: true` continues a long table onto new slides.
 
+**SVG pictures** go in as `<img src="drawing.svg">`, as a `background-image` on `<body>`, or with `slide.addImage({ path: 'drawing.svg', … })`. They stay sharp at any size, and PowerPoint for Windows 1611, for Mac 16.13 and later versions show them. Before you use one, know the limits:
+
+- It is a picture. For numbers that someone will edit, use a native chart. In PowerPoint, *Convert to Shape* turns the drawing into shapes, but it never becomes a chart.
+- The file holds the SVG alone. In python-pptx, `picture.image` raises an error for it, and older viewers may show nothing. For those, rasterize to PNG.
+- Give the picture the proportions of the SVG's `viewBox`. Text in it needs a font that the reader has.
+
 **Images** added directly need their aspect ratio kept by hand. Read the pixel size with `await sharp('photo.jpg').metadata()` and derive `h` from `w`.
 
 **Speaker notes:** `slide.addNotes('text')`.
 
 ## Icons and gradients as PNG
 
-Rasterize with Sharp, then reference the PNG from the HTML: `<img src="icon.png" style="width: 36pt; height: 36pt">`, or `background-image: url('bg.png')` on `<body>`.
+Use an icon as an SVG picture when its colour is already right. To recolour it, or for a gradient, rasterize with Sharp, then reference the PNG from the HTML: `<img src="icon.png" style="width: 36pt; height: 36pt">`, or `background-image: url('bg.png')` on `<body>`.
 
 An icon is any SVG: one the user supplies, or a simple one you draw. Use `currentColor` in it and set the colour when rasterizing.
 

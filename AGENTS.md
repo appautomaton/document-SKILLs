@@ -43,7 +43,7 @@ Each Node-based skill has its own package manifest and lockfile. Use `npm ci` in
 
 | Skill | Packages |
 |-------|----------|
-| pptx | `pptxgenjs` (pinned exactly: html2pptx repairs its XML output), `jszip`, `playwright-core` (drives the installed Google Chrome; it never downloads a browser), `sharp` (rasterizes SVG icons and gradients in agent-written scripts) |
+| pptx | `pptxgenjs` (pinned exactly: `pptxgenjs-repairs.js` corrects its output), `jszip`, `playwright-core` (drives the installed Google Chrome; it never downloads a browser), `sharp` (rasterizes SVG icons and gradients in agent-written scripts) |
 | docx | `docx` |
 
 pdf and xlsx do not use Node packages.
@@ -74,6 +74,16 @@ Each skill has:
 - `scripts/` — scripts the agent runs by absolute path (`uv run <skill>/scripts/...`) from the user's working directory
 - `package.json` — Node.js dependencies (docx, pptx only)
 - `ooxml/` — unpack, pack, validate and render tooling for Office XML (docx, pptx only)
+
+PptxGenJS 4.0.1 makes mistakes that we correct after it has written the file. The repairs are in `pptx/scripts/pptxgenjs-repairs.js`, and the presentation repository carries an identical copy in `deck-design-ppt/masters/`. Edit the one here, copy it over, and run the test in both:
+
+```bash
+cp pptx/scripts/pptxgenjs-repairs.js ../presentation/deck-design-ppt/masters/
+cp tests/pptxgenjs-repairs.test.js ../presentation/
+node tests/pptxgenjs-repairs.test.js pptx/scripts
+```
+
+When you update PptxGenJS, change the exact version in both `package.json` files and run that test. It names every fault that the new version no longer has, so you can remove the repair. To go back, restore `package.json`, `package-lock.json` and the repair file from Git and run `npm ci`.
 
 Each skill folder is the unit of distribution, so shared code is copied rather than linked. `docx/ooxml/` and `pptx/ooxml/` must stay identical, as must the Office copies of `soffice.py` and `render.py`. All four skills share `preview.py`. Edit the docx copy and sync the others. The test suite checks that the copies match.
 
