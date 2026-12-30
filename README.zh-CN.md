@@ -1,85 +1,100 @@
-# 文档处理技能集
+# Claude Code 和 Codex 的文档处理技能
 
-[English](README.md) | 中文
+[English](README.md) · [安装](#安装) · [依赖](#依赖) · [测试](AGENTS.md#tests)
 
-一组用于处理 Word、PDF、PowerPoint 和 Excel 的 Claude Code / Codex 技能。
+你可以让 Claude Code 或 Codex 读取、创建和修改 Word 文档、Excel 工作簿、PowerPoint 幻灯片和 PDF 文件。脚本在本机运行。
 
-## 快速开始
+![合同里的 7,900 改成了 8,400，工作表、幻灯片和 PDF 表单上也能看到同一个金额](.github/assets/documents.svg)
 
-### Claude Code 插件
+四个季度的费用加起来是 **8,400**，合同草稿上却还写着 **7,900**。
 
-在 Claude Code 中执行两条命令，无需克隆：
+| 技能 | 可以这样跟 Agent 说 |
+|---|---|
+| [Word](docx/SKILL.md#redlining-workflow) | “用修订模式把第 4.2 条里的 7,900 改成 8,400，保留原来的批注。” |
+| [Excel](xlsx/SKILL.md#checking-the-output) | “帮我看看 B1 到 B4 加起来跟 B5 对不对得上。先别改文件。” |
+| [PowerPoint](pptx/SKILL.md#inventory-and-replacements) | “把第 3 页的全年总额改成 8,400，图表和演讲者备注都别动。” |
+| [PDF](pdf/forms.md#fillable-forms) | “两页的合计栏都填 8,400，签名栏留空。” |
 
-```
+四个技能都能生成 WebP 预览图，方便 Agent 检查排版。原文件中嵌入的图片会保留原来的格式。
+
+如果要从头做一份文件，可以看看怎么[创建 Word 文档](docx/docx-js.md)、[在 PDF 里嵌入字体](pdf/reference.md#fonts-for-new-pdfs)、[建立财务模型](xlsx/SKILL.md#financial-models)和[把 HTML 转成可编辑的幻灯片](pptx/html2pptx.md)。
+
+## 安装
+
+每个 Agent 选一种安装方式即可。两种方式都会用到下面列出的[本机工具](#依赖)。
+
+### 在 Claude Code 里安装插件
+
+在 Claude Code 中依次运行这两条命令。
+
+```text
 /plugin marketplace add appautomaton/document-SKILLs
 /plugin install document-skills@appautomaton-skills
 ```
 
-之后以 `document-skills:pdf`、`document-skills:docx` 等名称调用技能。仍需安装[依赖](#依赖)中的系统工具；docx 和 pptx 技能会在首次需要时自行安装 Node 包。
+安装后可以调用 `document-skills:docx`、`document-skills:pdf`、`document-skills:xlsx` 和 `document-skills:pptx`。第一次用到 Word 或 PowerPoint 的 Node.js 脚本时，Agent 可以在对应的技能目录里安装所需的包。
 
-### 任意智能体，通过符号链接
+### 让 Codex 或 Claude Code 使用本地仓库
 
-> [!TIP]
-> 将本仓库克隆到你管理技能的目录，然后为每个技能创建符号链接。
+仓库只需克隆一次。两个 Agent 可以共用同一份文件。
 
 ```bash
-git clone https://github.com/appautomaton/document-SKILLs.git ~/skills/documents
-cd ~/skills/documents
-
-# Claude Code
-for s in docx pdf pptx xlsx; do
-  ln -s "$(pwd)/$s" ~/.claude/skills/$s
-done
-
-# Codex
-for s in docx pdf pptx xlsx; do
-  ln -s "$(pwd)/$s" ~/.codex/skills/$s
-done
+git clone https://github.com/appautomaton/document-SKILLs.git "$HOME/skills/documents"
+cd "$HOME/skills/documents"
 ```
 
-## 技能
+在仓库根目录运行下面的命令，就能给 Codex 装上这四个技能。要给 Claude Code 安装，把第一行的路径改成 `"$HOME/.claude/skills"`。如果只想装一个技能，在循环里保留它的名字就行。
 
-| 技能 | 功能 |
-|---|---|
-| [docx](docx/) | 读写和批注 Word 文档，检查正文、页眉、页脚、脚注和尾注的文字改动是否有修订记录 |
-| [pdf](pdf/) | 提取文本/表格、填写可填写与不可填写表单、合并/拆分/加盖、OCR 扫描页 |
-| [pptx](pptx/) | 从 HTML 生成原生幻灯片、套用模板、复制和重排幻灯片、编辑演讲者备注 |
-| [xlsx](xlsx/) | 创建/编辑带实时公式的工作簿，重新计算并按单元格报告每个错误、循环引用和失效函数 |
-
-每个工作流在交付前都会检查自己的产出：工作簿会重新计算并扫描错误，Word 和 PowerPoint 文件会按 OOXML 架构校验，文档、PDF 和演示文稿会渲染成图片供智能体查看。
+```bash
+skills_dir="$HOME/.codex/skills"
+mkdir -p "$skills_dir"
+for skill in docx pdf xlsx pptx; do
+  target="$skills_dir/$skill"
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    printf 'Skipping existing entry %s\n' "$target"
+    continue
+  fi
+  ln -s "$PWD/$skill" "$target"
+done
+```
 
 ## 依赖
 
-> [!NOTE]
-> Python 脚本使用 [uv](https://docs.astral.sh/uv/) + PEP 723 内联元数据 — 无需虚拟环境或 `pip install`。直接 `uv run` 即可。
+**Python**　四个技能都使用 [uv](https://docs.astral.sh/uv/) 和 Python 3.12 或更高版本。每个可以直接运行的脚本都按 [PEP 723](https://peps.python.org/pep-0723/) 在文件开头列出需要的包。`uv run` 会准备好运行环境并缓存起来。[requirements.txt](requirements.txt) 只是清单，无需照着手动安装。
 
-系统工具：
-
-```bash
-# macOS：使用仓库中的 Brewfile 一条命令完成。
-# 仅在缺失时安装 uv 和 node，可选工具在文件中以注释列出。
-brew bundle
-
-# Linux
-sudo apt-get install -y pandoc poppler-utils libreoffice
-sudo apt-get install -y tesseract-ocr   # 可选，用于扫描版 PDF 的 OCR
-```
-
-Node.js 包（仅 docx 和 pptx 技能需要）：
+**Node.js**　只有 Word 和 PowerPoint 用到 npm 包。我们用 [Node.js 24](https://nodejs.org/) 做测试。刚克隆好仓库时，在根目录按需运行下面的命令。
 
 ```bash
-cd docx && npm install
-cd ../pptx && npm install
+(cd docx && npm ci)
+(cd pptx && npm ci)
 ```
 
-## 开发
+这些包都装在各自的技能目录里。即使你在存放客户资料的文件夹里运行脚本，那里也不会多出一个 `node_modules` 目录。
 
-`tests/` 通过 `uv run` 运行每个脚本，与智能体的调用方式一致。详见 [AGENTS.md](AGENTS.md#tests)。
+- `docx/node_modules/` 里的 `docx` 用来生成 Word 文档。
+- `pptx/node_modules/` 里的 `pptxgenjs` 用来生成幻灯片，`jszip` 读写 PPTX 压缩包，`playwright-core` 调用 Chrome 测量 HTML 排版，`sharp` 处理图片。
 
-## 许可证
+**本机工具**　根据平时要做的事来装。
 
-MIT 许可证 — 详见 [LICENSE](LICENSE)。
+| 要做的事 | 需要的工具 |
+|---|---|
+| 读取 Word 正文和批注 | Pandoc |
+| 提取 PDF 文字、把页面转成图片 | Poppler |
+| 预览 Word 页面、Excel 打印版面和 PowerPoint 幻灯片 | LibreOffice 和 Poppler |
+| 重算或检查 Excel 公式 | LibreOffice |
+| 用 HTML 制作幻灯片 | Google Chrome 或 [Chromium](pptx/html2pptx.md#setup) |
+| 识别扫描件中的文字 | [Tesseract 和对应的语言包](pdf/ocr.md)，另需 Poppler |
 
----
+**macOS**　如果装了 Homebrew，可以在仓库根目录运行 `brew bundle --no-upgrade`，安装 [Brewfile](Brewfile) 列出的工具。电脑上已有的 Node.js 和 uv 会继续沿用。Chrome 和文字识别工具需要另装。
 
-🤖 到 [linux.do](https://linux.do) 发现更多 AI 好玩的东西！
+**Debian 或 Ubuntu**　按需安装 uv 和 Node.js，再运行下面的命令。
+
+```bash
+sudo apt-get install -y pandoc poppler-utils libreoffice-writer libreoffice-calc libreoffice-impress
+```
+
+## 开发与测试
+
+[测试](tests/)会生成样本文件，按 Agent 实际使用的方式运行脚本，再打开生成的文件核对结果。测试命令和维护说明见 [AGENTS.md](AGENTS.md#tests)。
+
+[MIT 许可证](LICENSE) · [LINUX DO 社区](https://linux.do/)
