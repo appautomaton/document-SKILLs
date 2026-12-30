@@ -4,9 +4,9 @@
 
 ## Setup
 
-- If `<skill>/node_modules` is missing, run `npm install` in `<skill>` once.
-- Slides render in the Google Chrome already installed on the machine; nothing to download. Only on a machine without Chrome (CI, containers) run `npx playwright-core install chromium` in `<skill>` once. It downloads a Chromium of about 250 MB into Playwright's shared cache, so never run it where Chrome exists.
-- Run build scripts from the user's working directory with `NODE_PATH=<skill>/node_modules node build.js`, so `require('pptxgenjs')` resolves.
+- If `<skill>/node_modules` is missing, run `npm ci` once in the directory containing this skill's `package-lock.json`.
+- The converter uses the installed Google Chrome. On a machine without Chrome, run `npx playwright-core install chromium` from the skill directory once to download Chromium into Playwright's shared cache.
+- Save the CommonJS build script as `build.cjs`. From the deck's folder, run `NODE_PATH="<skill>/node_modules" node build.cjs` to load the skill's packages.
 
 ## Slide HTML
 

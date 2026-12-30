@@ -4,13 +4,13 @@ docx-js (the `docx` npm package, v9) builds a `.docx` from JavaScript objects. T
 
 ## Running a script
 
-Write CommonJS (`require`), and put `await` inside an async function, since a `.js` file run by Node is not a module and rejects top-level `await`. Point Node at the skill's packages, and run from the user's working directory so output lands there:
+Write the build script as CommonJS (`require`). Use a `.cjs` extension so it also works in projects that default to ES modules. Put `await` inside an async function.
+
+If `<skill>/node_modules` is missing, run `npm ci` once from the directory containing this skill's `package-lock.json`. Return to the document folder and point Node at those packages.
 
 ```bash
-NODE_PATH=<skill>/node_modules node build.js
+NODE_PATH="<skill>/node_modules" node build.cjs
 ```
-
-If `<skill>/node_modules` is missing, run `npm install` in `<skill>` once.
 
 ## A complete document
 
