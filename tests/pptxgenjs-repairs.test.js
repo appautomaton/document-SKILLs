@@ -52,11 +52,11 @@ function build(dir) {
   chart(data, charts.SCATTER, [x, { name: 'Y', values }]);
   chart(data, charts.BUBBLE, [x, { name: 'R & D', values, sizes: [1, 2, null, 3] }]);
   chart(data, [{ type: charts.BAR, data: [{ name: 'A', labels, values }], options: {} }, { type: charts.LINE, data: [{ name: 'B', labels, values: [0, 1, null, 2] }], options: {} }], {});
-  chart(data, charts.PIE, [{ name: 'A', labels, values: [4, 0, 1, 2] }]);
+  chart(data, charts.PIE, [{ name: 'X-Axis', labels, values: [4, 0, 1, 2] }]);
   const groups = [['m', 'n', 'm & o', 'n'], ['G & H', '', 'H', '']];
   chart(data, charts.BAR, [{ name: 'T', labels: groups, values }, { name: 'U', labels: groups, values: [0, 1, null, 2] }]);
   const years = [['A & B', 'June', 'March', 'June'], ['N', '', 'S', ''], ['Year 1', '', '', 'Year 2']];
-  chart(data, charts.BAR, [{ name: 'Y & Z', labels: years, values: [1, 0, null, -2.15] }, { name: 'V', labels: years, values: [0, 1e-9, null, 2] }]);
+  chart(data, charts.BAR, [{ name: 'Y & Z', labels: years, values: [1, 0, null, -2.15] }, { name: 'X-Axis', labels: years, values: [0, 1e-9, null, 2] }]);
   // 5: text and charts whose XML breaks the schema
   const text = pptx.addSlide();
   text.addText([{ text: 'bold ', options: { bold: true, bullet: true } }, { text: 'plain', options: { bullet: true } }], box(1));
@@ -95,7 +95,7 @@ async function facts(zip) {
     const book = await JSZip.loadAsync(await zip.file('ppt/' + target).async('nodebuffer'));
     const strings = [...(await book.file('xl/sharedStrings.xml').async('string')).matchAll(/<si>([\s\S]*?)<\/si>/g)].map(([, s]) => s.replace(/<[^>]*>/g, ''));
     const rows = [...(await book.file('xl/worksheets/sheet1.xml').async('string')).matchAll(/<row [^>]*>([\s\S]*?)<\/row>/g)];
-    sheets[name.match(/\d+/)[0]] = rows.map(([, row]) => [...row.matchAll(/<c r="([A-Z]+)\d+"( t="s")?><v>([^<]*)<\/v><\/c>/g)].map(([, column, isText, v]) => column + ':' + (isText ? strings[v] : v)).join(' '));
+    sheets[name.match(/\d+/)[0]] = rows.map(([, row]) => [...row.matchAll(/<c r="([A-Z]+)\d+"( t="s"| t="inlineStr")?>(?:<v>|<is><t>)([^<]*)(?:<\/v>|<\/t><\/is>)<\/c>/g)].map(([, column, kind, v]) => column + ':' + (kind === ' t="s"' ? strings[v] : v)).join(' '));
     sheets[name.match(/\d+/)[0]].size = (await book.file('xl/worksheets/sheet1.xml').async('string')).match(/<dimension ref="([^"]*)/)[1];
     sheets[name.match(/\d+/)[0]].cache = await text(name);
     sheets[name.match(/\d+/)[0]].table = /tables?\b/.test(Object.keys(book.files).join() + await book.file('[Content_Types].xml').async('string') + await book.file('xl/worksheets/_rels/sheet1.xml.rels').async('string'));
@@ -132,9 +132,10 @@ const EXPECTED = [
   ['no workbook carries a table that nothing uses', f => Object.values(f.sheets).some(s => s.table), false],
   ['combined charts keep their zeros', f => f.sheets[6].slice(1), ['A:a B:4 C:0', 'A:b B:0 C:1', 'A:c B: C:', 'A:d B:-7 C:2']],
   ['a pie keeps its zero', f => f.sheets[7].slice(1), ['A:a B:4', 'A:b B:0', 'A:c B:1', 'A:d B:2']],
+  ['a series called X-Axis keeps its name', f => f.sheets[7][0], 'A: B:X-Axis'],
   ['grouped categories stand in their own columns', f => [f.sheets[8], f.sheets[8].size], [['A: B: C:T D:U', 'A:G &amp; H B:m C:4 D:0', 'B:n C:0 D:1', 'A:H B:m &amp; o C: D:', 'B:n C:-7 D:2'], 'A1:D5']],
   ['three levels of categories, with the series names over their numbers', f => [f.sheets[9], f.sheets[9].size],
-    [['A: B: C: D:Y &amp; Z E:V', 'A:Year 1 B:N C:A &amp; B D:1 E:0', 'C:June D:0 E:1e-9', 'B:S C:March D: E:', 'A:Year 2 C:June D:-2.15 E:2'], 'A1:E5']],
+    [['A: B: C: D:Y &amp; Z E:X-Axis', 'A:Year 1 B:N C:A &amp; B D:1 E:0', 'C:June D:0 E:1e-9', 'B:S C:March D: E:', 'A:Year 2 C:June D:-2.15 E:2'], 'A1:E5']],
   ['a paragraph states its properties once', f => f.schema.paragraphs, true],
   ['the notes master stands before the slides', f => f.schema.masters, true],
   ['the notes master has its own theme', f => f.schema.themes, true],

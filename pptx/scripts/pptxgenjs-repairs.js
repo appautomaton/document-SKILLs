@@ -119,7 +119,7 @@ const points = xml => [...xml.matchAll(/<c:pt idx="(\d+)">\s*<c:v>([^<]*)<\/c:v>
 /**
  * Make the workbook behind a chart hold the numbers that the chart draws. PptxGenJS leaves the cell
  * of a zero empty, so "Edit Data" would show a gap, and with grouped categories it writes a gap as a
- * zero and puts the labels in the wrong cells. A size of zero in a bubble chart is lost in the chart
+ * zero and puts the labels in the wrong cells. The names of the series follow the chart too. A size of zero in a bubble chart is lost in the chart
  * as well, so its cell stays empty. Such a bubble cannot be seen either way.
  */
 function workbookLikeChart(sheet, strings, chart) {
@@ -130,16 +130,19 @@ function workbookLikeChart(sheet, strings, chart) {
   sheet = sheet.replace(/<c r="([A-Z]+\d+)"><v>([^<]*)<\/v><\/c>/g, (cell, at, value) =>
     cells.has(at) && cells.get(at) !== value ? `<c r="${at}"><v>${cells.get(at)}</v></c>` : cell);
 
+  // PptxGenJS turns the text "X-Axis" into "X-Values", so a name can be missing from the shared texts.
+  const text = (at, value) => strings.includes(value) ? `<c r="${at}" t="s"><v>${strings.indexOf(value)}</v></c>` : `<c r="${at}" t="inlineStr"><is><t>${value}</t></is></c>`;
+  const names = new Map([...chart.matchAll(/<c:tx>\s*<c:strRef>\s*<c:f>[^<]*?\$([A-Z]+)\$(\d+)<\/c:f>([\s\S]*?)<\/c:strRef>/g)].map(([, letters, r, cache]) => [letters + r, points(cache)[0]?.[2] ?? '']));
+  sheet = sheet.replace(/<c r="([A-Z]+\d+)" t="s"><v>(\d+)<\/v><\/c>/g, (cell, at, i) => names.get(at) && names.get(at) !== strings[i] ? text(at, names.get(at)) : cell);
+
   const [, from, first, labels] = chart.match(/<c:multiLvlStrRef>\s*<c:f>[^<]*?\$([A-Z]+)\$(\d+)[^<]*<\/c:f>([\s\S]*?)<\/c:multiLvlStrRef>/) || [];
   if (labels) {
     // The chart lists the inner level first. In the sheet it is the last label column.
-    const levels = [...labels.matchAll(/<c:lvl>([\s\S]*?)<\/c:lvl>/g)].map(([, level]) => new Map(points(level).map(([, i, text]) => [+i, text]))).reverse();
-    const series = [...chart.matchAll(/<c:tx>\s*<c:strRef>\s*<c:f>[^<]*?\$([A-Z]+)\$(\d+)<\/c:f>([\s\S]*?)<\/c:strRef>/g)].map(([, letters, r, cache]) => [letters + r, points(cache)[0]?.[2]]);
+    const levels = [...labels.matchAll(/<c:lvl>([\s\S]*?)<\/c:lvl>/g)].map(([, level]) => new Map(points(level).map(([, i, name]) => [+i, name]))).reverse();
     sheet = sheet.replace(/(<row r="(\d+)"[^>]*>)([\s\S]*?)(<\/row>)/g, (row, open, r, body, close) => {
       const side = levels.map((level, k) => [column(number(from) + k) + r, +r < +first ? '' : level.get(r - first)]);
-      const texts = +r < +first ? [...side, ...series] : side.filter(([, text]) => text);
-      if (texts.some(([, text]) => !strings.includes(text))) return row;
-      return open + texts.map(([at, text]) => `<c r="${at}" t="s"><v>${strings.indexOf(text)}</v></c>`).join('') + body.replace(/<c r="[A-Z]+\d+" t="s"><v>\d+<\/v><\/c>/g, '') + close;
+      const cells = +r < +first ? [...side, ...names] : side.filter(([, value]) => value);
+      return open + cells.map(([at, value]) => text(at, value)).join('') + body.replace(/<c r="[A-Z]+\d+" t="(?:s"><v>\d+<\/v>|inlineStr"><is><t>[^<]*<\/t><\/is>)<\/c>/g, '') + close;
     });
   }
   // The stated size of the sheet leaves out columns of a chart with grouped categories.
